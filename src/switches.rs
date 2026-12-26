@@ -42,7 +42,7 @@ fn each(mut f: impl FnMut(String, &ISimpleAudioVolume)) -> Result<()> {
             else {
                 continue;
             };
-            if s.GetState()? == AudioSessionStateExpired {
+            if s.GetState().is_ok_and(|s| s == AudioSessionStateExpired) {
                 continue;
             }
             let own = s.IsSystemSoundsSession() == S_OK;
@@ -52,7 +52,9 @@ fn each(mut f: impl FnMut(String, &ISimpleAudioVolume)) -> Result<()> {
                 s.GetProcessId().map(program).unwrap_or_default()
             };
             if own || !file.is_empty() {
-                f(file, &s.cast()?)
+                if let Ok(v) = s.cast() {
+                    f(file, &v)
+                }
             }
         }
         Ok(())
@@ -118,8 +120,9 @@ fn levels() -> Option<(u32, u32)> {
     }
     Some((a, d))
 }
-fn set_levels((a, d): (u32, u32)) -> bool {
-    let Some(s) = scheme() else { return false };
+/// In this power plan, which need not be the one in use.
+fn set_levels(s: GUID, (a, d): (u32, u32)) -> bool {
+    let Some(now) = scheme() else { return false };
     unsafe {
         PowerWriteACValueIndex(None, &s, Some(&SUB), Some(&LEVEL), a).is_ok()
             && WIN32_ERROR(PowerWriteDCValueIndex(
@@ -130,7 +133,7 @@ fn set_levels((a, d): (u32, u32)) -> bool {
                 d,
             ))
             .is_ok()
-            && PowerSetActiveScheme(None, Some(&s)).is_ok()
+            && PowerSetActiveScheme(None, Some(&now)).is_ok()
     }
 }
 /// None: there is no battery.
@@ -140,26 +143,42 @@ pub fn saver() -> Option<bool> {
         .ok()
         .map(|s| s == EnergySaverStatus::On)
 }
-fn old() -> Option<(u32, u32)> {
+/// The levels and their power plan. Quanta's older files did not name the plan.
+fn old() -> Option<(GUID, (u32, u32))> {
     let t = bits::load(FILE)?;
-    let (a, d) = t.trim().split_once(' ')?;
-    Some((a.parse().ok()?, d.parse().ok()?))
+    let mut v = t.split_whitespace();
+    let l = (v.next()?.parse().ok()?, v.next()?.parse().ok()?);
+    let plan = match v.next() {
+        Some(p) => GUID::from_u128(u128::from_str_radix(p, 16).ok()?),
+        None => scheme()?,
+    };
+    Some((plan, l))
 }
 /// Back to the levels from before. False: it was not Quanta that switched it on.
 pub fn saver_back() -> bool {
-    let Some(o) = old() else { return false };
-    let ok = set_levels(o);
+    let Some((plan, o)) = old() else {
+        return false;
+    };
+    let ok = set_levels(plan, o);
     if ok {
         let _ = bits::save(FILE, "");
     }
     ok
 }
 pub fn save_power() -> bool {
-    if old().is_some() {
-        return set_levels((100, 100));
+    let Some(plan) = scheme() else { return false };
+    if let Some((p, _)) = old() {
+        if p == plan {
+            return set_levels(plan, (100, 100));
+        }
+        // You changed the power plan meanwhile. The other one gets its own levels back first.
+        if !saver_back() {
+            return false;
+        }
     }
     let Some((a, d)) = levels() else { return false };
-    bits::save(FILE, &format!("{a} {d}")).is_ok() && set_levels((100, 100))
+    let t = format!("{a} {d} {:x}", plan.to_u128());
+    bits::save(FILE, &t).is_ok() && set_levels(plan, (100, 100))
 }
 
 // ---- Hotspot
@@ -254,17 +273,22 @@ fn ears() -> Result<Vec<String>> {
         let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let (mics, mut v) = (e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?, vec![]);
         for i in 0..mics.GetCount()? {
-            let m: IAudioSessionManager2 = mics.Item(i)?.Activate(CLSCTX_ALL, None)?;
-            let all = m.GetSessionEnumerator()?;
-            for i in 0..all.GetCount()? {
-                let s = all.GetSession(i)?;
-                if s.GetState()? == AudioSessionStateActive {
-                    v.push(
-                        s.cast::<IAudioSessionControl2>()?
-                            .GetProcessId()
-                            .map(program)?,
-                    )
-                }
+            // One that is just going away must not hide the others.
+            let sessions = || {
+                let m: IAudioSessionManager2 = mics.Item(i)?.Activate(CLSCTX_ALL, None)?;
+                m.GetSessionEnumerator()
+            };
+            let Ok(all) = sessions() else { continue };
+            for i in 0..all.GetCount().unwrap_or(0) {
+                let one = || {
+                    let s = all.GetSession(i)?;
+                    if s.GetState()? != AudioSessionStateActive {
+                        return Ok(None);
+                    }
+                    let p = s.cast::<IAudioSessionControl2>()?.GetProcessId()?;
+                    Ok::<_, Error>(Some(program(p)))
+                };
+                v.extend(one().ok().flatten())
             }
         }
         Ok(v)

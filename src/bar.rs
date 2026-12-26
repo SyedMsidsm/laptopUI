@@ -92,6 +92,8 @@ pub struct Bar {
     menu: Option<Menu<Do>>,
     menu_at: (f32, f32),
     pub note: Option<Note>,
+    /// You are choosing what to delete.
+    chosen: Option<HashSet<u64>>,
     drag: Option<Drag>,
     over: Option<Act>,
     just: Option<u64>,
@@ -126,6 +128,7 @@ impl Bar {
             menu: None,
             menu_at: (0.0, 0.0),
             note: None,
+            chosen: None,
             drag: None,
             over: None,
             just: None,
@@ -147,6 +150,9 @@ impl Bar {
         let by = (find::fold(self.find.s.trim()), self.tab, clips.turn);
         if self.by.as_ref() != Some(&by) {
             self.list = clips.shown(self.tab, &by.0).iter().map(|c| c.id).collect();
+            if let Some(c) = &mut self.chosen {
+                c.retain(|id| clips.get(*id).is_some())
+            }
             self.by = Some(by);
         }
     }
@@ -163,6 +169,7 @@ impl Bar {
         self.menu.is_some()
             || self.edit.is_some()
             || self.naming.is_some()
+            || self.chosen.is_some()
             || self.drag.as_ref().is_some_and(|d| d.live)
             || !self.find.s.is_empty()
     }
@@ -239,6 +246,36 @@ impl Bar {
         let t = clips.delete(|c| c.id == id);
         self.say(t, true)
     }
+    fn many(&mut self, n: u8, clips: &mut Clips) {
+        self.save(clips);
+        self.fill(clips);
+        let first = self.list.first().map(|i| Act::Clip(*i));
+        self.sel = first.or(Some(Act::Search));
+        if n < 2 {
+            self.note = None;
+            self.chosen = (n == 1).then(HashSet::new);
+            return;
+        }
+        // All means what you see: not what another group or your search leaves out.
+        let pinned = |id: &u64| clips.get(*id).is_some_and(|c| c.pin);
+        let gone: HashSet<u64> = match &self.chosen {
+            Some(c) if n == 2 => c.clone(),
+            _ => self.list.iter().copied().filter(|i| !pinned(i)).collect(),
+        };
+        let stay = n == 3 && self.list.iter().any(pinned);
+        if gone.is_empty() {
+            if stay {
+                self.say("Only pinned things are left. Click one to choose it.".into(), false)
+            }
+            return;
+        }
+        self.chosen = None;
+        let next = self.list.iter().find(|i| !gone.contains(i));
+        self.sel = next.map(|i| Act::Clip(*i)).or(Some(Act::Search));
+        clips.delete(|c| gone.contains(&c.id));
+        let more = if stay { " Pinned things stay." } else { "" };
+        self.say(format!("{} deleted.{more}", gone.len()), true)
+    }
     fn run(&mut self, d: Do, clips: &mut Clips, room: Rect) {
         match d {
             Do::Copy(id) => {
@@ -311,7 +348,16 @@ impl Bar {
             self.sel = Some(a.clone())
         }
         match a {
-            Act::Clip(id) => self.run(Do::Copy(*id), clips, room),
+            Act::Clip(id) => match &mut self.chosen {
+                Some(c) => {
+                    if !c.remove(id) {
+                        c.insert(*id);
+                    }
+                    self.note = None
+                }
+                None => self.run(Do::Copy(*id), clips, room),
+            },
+            Act::Many(n) => self.many(*n, clips),
             Act::Tool(id, n) => {
                 self.sel = Some(Act::Clip(*id));
                 if let Some(r) = at {
@@ -363,6 +409,7 @@ impl Bar {
         self.keep_name(clips);
         let s = |t: &str| t.to_string();
         let (rows, line) = match a {
+            Act::Clip(_) if self.chosen.is_some() => return,
             Act::Clip(id) | Act::Tool(id, _) => {
                 let Some(c) = clips.get(id) else { return };
                 let mut v = vec![
@@ -435,7 +482,7 @@ impl Bar {
                     a.press(g, x - i.r.x, y - i.r.y, false);
                 }
             }
-            (Some(Act::Clip(id)), Some(i)) => {
+            (Some(Act::Clip(id)), Some(i)) if self.chosen.is_none() => {
                 self.drag = Some(Drag {
                     id: *id,
                     from: (x, y),
@@ -535,7 +582,7 @@ impl Bar {
             self.find = Text::empty(200);
             return true;
         }
-        false
+        self.chosen.take().is_some()
     }
     pub fn char(&mut self, c: char) {
         let t = c.to_string();
@@ -592,7 +639,11 @@ impl Bar {
             if self.note.as_ref().is_some_and(|n| n.undo) {
                 all.push(Act::Undo)
             }
-            all.push(Act::Pause);
+            all.extend(match &self.chosen {
+                Some(c) if c.is_empty() => vec![Act::Many(3), Act::Many(0)],
+                Some(_) => vec![Act::Many(2), Act::Many(3), Act::Many(0)],
+                None => vec![Act::Many(1), Act::Pause],
+            });
             all.extend(match &sel {
                 Some(Act::Clip(_)) => sel.clone(),
                 _ => first,
@@ -647,6 +698,7 @@ impl Bar {
                     self.act(&a, None, clips, room)
                 }
             }
+            VK_DELETE if self.chosen.as_ref().is_some_and(|c| !c.is_empty()) => self.many(2, clips),
             VK_DELETE => {
                 if let Some(i) = here {
                     self.delete(self.list[i], clips);
@@ -716,6 +768,27 @@ impl Bar {
             g.text(name, inside(r), 13.0, 400, Align::Left, (c, 1.0))
         }
     }
+    /// A button that ends at `end`. Gives where the next one ends.
+    fn word(&mut self, p: &mut Page, a: Act, (end, y): (f32, f32), t: &str, name: &str, icon: &str) -> f32 {
+        let g = p.g;
+        let (left, thick) = if icon.is_empty() { (12.0, 500) } else { (36.0, 400) };
+        let w = g.width(t, 13.0, thick) + left + 12.0;
+        let b = Rect::new(end - w, y + 11.0, w, 32.0);
+        let l = p.item(a.clone(), b, name, Kind::Button);
+        self.spots.push((a, b));
+        p.light(b, 10.0, l);
+        let c = if icon.is_empty() {
+            WHITE
+        } else {
+            mix(DIM, WHITE, l)
+        };
+        if !icon.is_empty() {
+            g.icon(icon, b.x + 20.0, b.y + 16.0, 16.0, 1.6, (c, 1.0), false)
+        }
+        let spot = Rect::new(b.x + left, b.y, w, 32.0);
+        g.text(t, spot, 13.0, thick, Align::Left, (c, 1.0));
+        b.x - 4.0
+    }
     fn head(&mut self, p: &mut Page, clips: &Clips, r: Rect) {
         let g = p.g;
         let (x, y) = (r.x, r.y);
@@ -747,47 +820,38 @@ impl Bar {
             typing && self.sel == Some(Act::Search),
             GREEN,
         );
-        // From the right: Pause, then the note.
-        let word = if clips.paused { "Resume" } else { "Pause" };
-        let w = g.width(word, 13.0, 400) + 48.0;
-        let b = Rect::new(x + r.w - 14.0 - w, y + 11.0, w, 32.0);
-        let l = p.item(
-            Act::Pause,
-            b,
-            &format!("{word} the clipboard"),
-            Kind::Button,
-        );
-        self.spots.push((Act::Pause, b));
-        p.light(b, 10.0, l);
-        let c = (mix(DIM, WHITE, l), 1.0);
-        let icon = if clips.paused {
-            "M7 4.8v10.4l8-5.2z"
+        // From the right: the buttons, then the note.
+        let mut end = x + r.w - 14.0;
+        if let Some(n) = self.chosen.as_ref().map(HashSet::len) {
+            end = self.word(p, Act::Many(0), (end, y), "Cancel", "Stop choosing", "");
+            let name = "Delete all except pinned";
+            end = self.word(p, Act::Many(3), (end, y), "Delete all", name, "");
+            if n > 0 {
+                let name = format!("Delete the {n} chosen");
+                end = self.word(p, Act::Many(2), (end, y), &format!("Delete {n}"), &name, "")
+            }
         } else {
-            "M7.2 4.8v10.4M12.8 4.8v10.4"
-        };
-        g.icon(icon, b.x + 20.0, b.y + 16.0, 16.0, 1.6, c, false);
-        g.text(
-            word,
-            Rect::new(b.x + 36.0, b.y, w, 32.0),
-            13.0,
-            400,
-            Align::Left,
-            c,
-        );
-        let mut end = b.x - 4.0;
+            let (word, icon) = if clips.paused {
+                ("Resume", "M7 4.8v10.4l8-5.2z")
+            } else {
+                ("Pause", "M7.2 4.8v10.4M12.8 4.8v10.4")
+            };
+            let name = format!("{word} the clipboard");
+            end = self.word(p, Act::Pause, (end, y), word, &name, icon);
+            let name = "Delete all, or choose what to delete";
+            end = self.word(p, Act::Many(1), (end, y), "Delete", name, BIN)
+        }
         let note = match &self.note {
             Some(n) => n.text.clone(),
+            None if self.chosen.as_ref().is_some_and(HashSet::is_empty) => {
+                "Click what you want to delete.".into()
+            }
+            None if self.chosen.is_some() => String::new(),
             None if clips.paused => "New copies are not saved.".into(),
             None => String::new(),
         };
         if self.note.as_ref().is_some_and(|n| n.undo) {
-            let w = g.width("Undo", 13.0, 500) + 24.0;
-            let u = Rect::new(end - w, y + 11.0, w, 32.0);
-            let l = p.item(Act::Undo, u, "Undo", Kind::Button);
-            self.spots.push((Act::Undo, u));
-            p.light(u, 10.0, l);
-            g.text("Undo", u, 13.0, 500, Align::Center, (WHITE, 1.0));
-            end = u.x - 4.0
+            end = self.word(p, Act::Undo, (end, y), "Undo", "Undo", "")
         }
         if !note.is_empty() {
             let w = g.width(&note, 13.0, 400).min(380.0) + 1.0;
@@ -969,12 +1033,15 @@ impl Bar {
             clips::when(c.when, now)
         };
         let name = c.name();
+        let chosen = self.chosen.as_ref().map(|c| c.contains(&id));
         p.item(
             Act::Clip(id),
             s,
             &format!(
-                "Copy: {name}, {when}{}",
-                if c.pin { ", pinned" } else { "" }
+                "{}: {name}, {when}{}{}",
+                if chosen.is_some() { "Choose" } else { "Copy" },
+                if c.pin { ", pinned" } else { "" },
+                if chosen == Some(true) { ", selected" } else { "" }
             ),
             Kind::Button,
         );
@@ -982,7 +1049,11 @@ impl Bar {
         g.pill(b, 14.0, (mix(0x1C2021, LIT, l), 1.0));
         self.body(g, c, shelf, b, 92.0, clips, l);
         let f = Rect::new(b.x, b.y + H - 34.0, b.w, 34.0);
-        if on && self.just != Some(id) {
+        if chosen == Some(true) {
+            let r = Rect::new(b.x + 1.0, b.y + 1.0, b.w - 2.0, b.h - 2.0);
+            g.frame(r, 13.0, 1.5, (WHITE, 0.75))
+        }
+        if on && self.just != Some(id) && chosen.is_none() {
             let mut all = vec![
                 (0, if c.pin { "Unpin" } else { "Pin" }, PIN),
                 (1, "Put in a group", GROUP),
@@ -1009,7 +1080,15 @@ impl Bar {
             return;
         }
         let y = f.y + 17.0;
-        if live {
+        if let Some(yes) = chosen {
+            let r = Rect::new(b.x + 13.0, y - 8.0, 16.0, 16.0);
+            if yes {
+                g.pill(r, 8.0, (WHITE, 1.0));
+                g.icon("M5.6 10.3l3 3 5.8-6.4", b.x + 21.0, y, 16.0, 2.2, (PANEL, 1.0), false)
+            } else {
+                g.frame(r, 8.0, 1.5, (DIM, 1.0))
+            }
+        } else if live {
             g.dot(b.x + 21.0, y, 3.0, (GREEN, 1.0))
         } else {
             shelf.draw(

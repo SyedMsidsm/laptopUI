@@ -835,7 +835,12 @@ impl Store {
         self.tidied = now();
         let Ok(b) = fs::read(&self.path) else { return };
         let (lines, _, good) = read(&b);
-        let from = now() - 30 * DAY;
+        let mut from = now() - 30 * DAY;
+        // Everything too old at once: the clock is wrong. Old lines are not shown anyway.
+        // shortcut: a clock that stays wrong for more than a day still clears them.
+        if !lines.iter().any(|l| l.t >= from) {
+            from = 0
+        }
         if good && lines.iter().all(|l| l.t >= from) {
             return;
         }
@@ -846,10 +851,7 @@ impl Store {
         for l in lines.iter().filter(|l| l.t >= from) {
             line_piece(l, &mut out)
         }
-        let new = self.path.with_extension("new");
-        if fs::write(&new, out).is_ok() {
-            let _ = fs::rename(new, &self.path);
-        }
+        let _ = crate::bits::save_to(&self.path, out);
     }
     fn add(&mut self, l: &Sample, book: &mut Book) {
         if now() > self.tidied + DAY {
@@ -1229,6 +1231,11 @@ mod tests {
         assert_eq!(s.lines(), [line(t - DAY), line(t)]);
         let (all, _, good) = read(&fs::read(&path).unwrap());
         assert!(good && all.len() == 2, "too old and damaged lines are gone");
+        fs::remove_file(&path).unwrap();
+        Store::open(path.clone(), &mut book).add(&line(t - 31 * DAY), &mut book);
+        let s = Store::open(path.clone(), &mut book);
+        let kept = read(&fs::read(&path).unwrap()).0.len();
+        assert!(kept == 1 && s.lines().is_empty(), "a wrong clock clears nothing");
         fs::remove_file(path).unwrap()
     }
     #[test]

@@ -763,7 +763,8 @@ impl Names {
                 let (p, next) = whole_blocks(&buf[..have]);
                 if p == 0 {
                     // One very big folder, or the end.
-                    if next > size && have == size {
+                    // A damaged piece may ask for far more than there is.
+                    if next > size && have == size && from + next as u64 <= self.end {
                         size = next;
                         continue;
                     }

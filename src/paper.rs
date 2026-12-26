@@ -233,11 +233,7 @@ impl Paper {
         let urdu = rtl(&plain(&rest));
         while !rest.is_empty() {
             let o = self.lay(&rest, k.size, k.font, WIDE - k.by)?;
-            let mut n = 0;
-            let mut m =
-                vec![DWRITE_LINE_METRICS::default(); plain(&rest).encode_utf16().count() + 1];
-            unsafe { o.GetLineMetrics(Some(&mut m), &mut n)? };
-            m.truncate(n as usize);
+            let m = lines(&o, &rest)?;
             // A heading never stays alone at the bottom.
             let need =
                 m.first().map_or(0.0, |l| l.height) * if k.before > 10.0 { 3.5 } else { 1.0 };
@@ -291,8 +287,33 @@ impl Paper {
         self.y += k.after;
         Ok(())
     }
+    /// A row, over as many pages as its tallest cell needs.
     fn row(&mut self, r: &[Line]) -> Result<()> {
         let w = WIDE / r.len().max(1) as f32;
+        let most = A4.1 - 2.0 * EDGE - 10.0;
+        let mut rest = r.to_vec();
+        loop {
+            let mut now = vec![];
+            for c in &mut rest {
+                let o = self.lay(c, 13.5, w!("Segoe UI"), w - 16.0)?;
+                let (mut h, mut chars) = (0.0, 0);
+                for l in lines(&o, c)? {
+                    h += l.height;
+                    if h > most && chars > 0 {
+                        break;
+                    }
+                    chars += l.length
+                }
+                now.push(cut(c, chars))
+            }
+            self.part(&now, w)?;
+            if rest.iter().all(Vec::is_empty) {
+                return Ok(());
+            }
+        }
+    }
+    /// The part of a row that fits on one page.
+    fn part(&mut self, r: &[Line], w: f32) -> Result<()> {
         let all: Result<Vec<_>> = r
             .iter()
             .map(|c| self.lay(c, 13.5, w!("Segoe UI"), w - 16.0))
@@ -304,7 +325,7 @@ impl Paper {
             unsafe { o.GetMetrics(&mut m)? };
             h = h.max(m.height)
         }
-        let h = h.min(A4.1 - 2.0 * EDGE - 10.0) + 10.0;
+        let h = h + 10.0;
         self.room(h)?;
         // The first cell of an Urdu row stands at the right.
         let urdu = r.iter().any(|c| rtl(&plain(c)));
@@ -445,6 +466,13 @@ impl Paper {
         Ok(())
     }
 }
+fn lines(o: &IDWriteTextLayout, l: &[Run]) -> Result<Vec<DWRITE_LINE_METRICS>> {
+    let mut n = 0;
+    let mut m = vec![DWRITE_LINE_METRICS::default(); plain(l).encode_utf16().count() + 1];
+    unsafe { o.GetLineMetrics(Some(&mut m), &mut n)? };
+    m.truncate(n as usize);
+    Ok(m)
+}
 /// Takes the first letters off, counted the way Windows counts them.
 fn cut(l: &mut Line, chars: u32) -> Line {
     let (mut out, mut left) = (vec![], chars as usize);
@@ -471,4 +499,26 @@ fn cut(l: &mut Line, chars: u32) -> Line {
         break;
     }
     out
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_tall_row_loses_no_word() {
+        use windows::Win32::System::Com::*;
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let f = std::env::temp_dir().join(format!("quanta-row-{}.pdf", std::process::id()));
+        // Letters, not numbers: lines that differ only in numbers at every edge are taken for page numbers.
+        let abc = |i: usize| (b'a' + (i % 26) as u8) as char;
+        let long: Vec<String> = (0..2000)
+            .map(|i| format!("w{}{}{}", abc(i / 676), abc(i / 26), abc(i)))
+            .collect();
+        let row = Block::Row(vec![vec![run("short")], vec![run(&long.join(" "))]]);
+        assert!(print(&vec![row, Block::Para(vec![run("after")])], &f).is_ok());
+        let d = crate::lines::read(&f, |_, _| {}).ok().unwrap();
+        std::fs::remove_file(f).unwrap();
+        let t = crate::words::to_text(&d);
+        let lost: Vec<_> = long.iter().filter(|w| !t.contains(*w)).collect();
+        assert!(lost.is_empty() && t.contains("short") && t.contains("after"), "{lost:?}")
+    }
 }

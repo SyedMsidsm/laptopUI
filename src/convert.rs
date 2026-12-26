@@ -683,12 +683,12 @@ impl Dial {
     }
 }
 fn listen(rx: Receiver<String>) {
-    let mut wait: Option<String> = None;
+    let mut wait: VecDeque<String> = VecDeque::new();
     let mut dial: Option<(PathBuf, Dial)> = None;
     // Pictures you still wait to see. Everything else goes first.
     let mut looks: VecDeque<PathBuf> = VecDeque::new();
     loop {
-        let next = match wait.take() {
+        let next = match wait.pop_front() {
             Some(l) => Ok(l),
             None if looks.is_empty() => rx.recv().map_err(|_| TryRecvError::Disconnected),
             None => rx.try_recv(),
@@ -747,7 +747,7 @@ fn listen(rx: Receiver<String>) {
                             }
                             // A new wish is more important than more pictures.
                             if let Ok(l) = rx.try_recv() {
-                                wait = Some(l);
+                                wait.push_back(l);
                                 break;
                             }
                             let Ok(p) = d.png(i, |_| 130.0).and_then(|b| pics::read(&b)) else {
@@ -767,8 +767,9 @@ fn listen(rx: Receiver<String>) {
                     continue;
                 };
                 // While you turn, only the newest place counts.
-                if let Some(n) = rx.try_iter().last() {
-                    wait = Some(n);
+                let more: Vec<String> = rx.try_iter().collect();
+                if !more.is_empty() {
+                    wait.extend(newest(l.clone(), more));
                     continue;
                 }
                 let p = PathBuf::from(p);
@@ -802,6 +803,17 @@ fn listen(rx: Receiver<String>) {
             _ => {}
         }
     }
+}
+/// Of many places of the dial only the last one stays, and none when the work itself begins. Every other line keeps its turn.
+fn newest(first: String, more: Vec<String>) -> Vec<String> {
+    let all: Vec<String> = [first].into_iter().chain(more).collect();
+    let dial = |l: &String| l.starts_with("size\t");
+    let run = all.iter().any(|l| l.starts_with("run\t"));
+    let last = all.iter().rposition(dial).filter(|_| !run);
+    let it = all.into_iter().enumerate();
+    it.filter(|(i, l)| !dial(l) || Some(*i) == last)
+        .map(|x| x.1)
+        .collect()
 }
 fn hex(b: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -902,6 +914,15 @@ mod tests {
         for (t, k) in ALL {
             assert_eq!(To::of(k), Some(t))
         }
+    }
+    #[test]
+    fn dial_forgets_only_old_places() {
+        let s = |v: &[&str]| v.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let go = |a: &str, v| newest(a.into(), s(v));
+        let two = go("size\t1\ta", &["about\tb", "size\t2\ta"]);
+        assert_eq!(two, s(&["about\tb", "size\t2\ta"]));
+        assert_eq!(go("size\t1\ta", &["look\tb"]), s(&["size\t1\ta", "look\tb"]));
+        assert_eq!(go("size\t1\ta", &["run\tpdf"]), s(&["run\tpdf"]))
     }
     #[test]
     fn nothing_is_replaced() {

@@ -612,13 +612,17 @@ impl Desk {
                 "Recording stopped early",
                 "Your screen changed or the disk is full. Click to open what is there.",
             ),
+            "left" => (
+                "Recording not finished",
+                "Windows could not close the film. What there is stays in Videos, in Captures.",
+            ),
             "deaf" => (
                 "No microphone",
                 "It did not open. The recording goes on without your voice.",
             ),
             _ => ("No recording", "Windows could not record this. Try it again."),
         };
-        let key = if ["done", "cut"].contains(&how) {
+        let key = if ["done", "cut", "left"].contains(&how) {
             file.to_string_lossy().into_owned()
         } else {
             String::new()
@@ -701,7 +705,11 @@ impl Desk {
             keys::FLIP.store(0, SeqCst);
             return Ok(());
         }
-        let mut f = self.new_flip(all, view)?;
+        // Too little memory for the picture, for example. Then there is no picture, and the desktop goes on.
+        let Ok(mut f) = self.new_flip(all, view) else {
+            keys::FLIP.store(0, SeqCst);
+            return Ok(());
+        };
         // The window you use stands first. A desktop without one in front begins at the first.
         let there = f.window() == Some(unsafe { GetForegroundWindow() });
         f.step(if there || by < 0 { by } else { 0 });

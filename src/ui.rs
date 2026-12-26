@@ -80,6 +80,7 @@ pub enum Act {
     Choice(usize),
     Undo,
     /// With everything you selected: 0 lets it go, 1 converts, 2 puts it in a folder, 3 into the Recycle Bin.
+    /// In the clipboard: 0 stops choosing, 1 begins it, 2 deletes the chosen things and 3 all of them.
     Many(u8),
     // Clipboard
     Clip(u64),
@@ -227,6 +228,17 @@ pub struct View {
 pub const NEWS: u32 = WM_APP + 1;
 pub const KEYS: u32 = WM_APP + 2;
 thread_local! { static QUEUE: RefCell<VecDeque<Ev>> = RefCell::default(); static VIEWS: RefCell<HashMap<isize, View>> = RefCell::default(); static NO_FOCUS: RefCell<Vec<isize>> = RefCell::default(); static BEHIND: RefCell<Vec<isize>> = RefCell::default(); static CURSOR: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; static EXPLORER: u32 = unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }; static SHELL: u32 = unsafe { RegisterWindowMessageW(windows::core::w!("SHELLHOOK")) }; }
+thread_local! { static HALF: std::cell::Cell<u16> = const { std::cell::Cell::new(0) }; }
+/// Most emoji come in two messages. The first half waits for the second.
+fn letter(half: &std::cell::Cell<u16>, c: u16) -> Option<char> {
+    let first = (0xD800..0xDC00).contains(&c);
+    let was = half.replace(if first { c } else { 0 });
+    if first {
+        return None;
+    }
+    let both = [was, c].into_iter().filter(|c| *c != 0);
+    char::decode_utf16(both).last()?.ok()
+}
 /// What Windows' shell hook says when a window asks for you.
 const FLASH: usize = 0x8006;
 pub fn push(e: Ev) {
@@ -343,7 +355,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRE
                 return LRESULT(0);
             }
             WM_CHAR => {
-                if let Some(c) = char::from_u32(a.0 as u32).filter(|c| !c.is_control()) {
+                if let Some(c) = HALF.with(|h| letter(h, a.0 as u16)).filter(|c| !c.is_control()) {
                     push(Ev::Char(c))
                 }
             }
@@ -570,6 +582,16 @@ pub fn ease(c: [f32; 4], t: f32) -> f32 {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn emoji_in_two_halves() {
+        let h = std::cell::Cell::new(0);
+        let all: Vec<char> = "aک😀b".encode_utf16().filter_map(|c| super::letter(&h, c)).collect();
+        assert_eq!(all, ['a', 'ک', '😀', 'b']);
+        // A lost half never spoils the next letter.
+        assert_eq!(super::letter(&h, 0xD83D), None);
+        assert_eq!(super::letter(&h, 97), Some('a'));
+        assert_eq!(super::letter(&h, 0xDE00), None);
+    }
     #[test]
     fn curves() {
         let c = [0.05, 0.7, 0.1, 1.0];

@@ -12,7 +12,10 @@ use std::{
     collections::HashSet,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
+    sync::{
+        atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
+        mpsc::{Receiver, channel},
+    },
     time::Instant,
 };
 use windows::{
@@ -232,6 +235,13 @@ fn count() {
         });
     }
 }
+fn items(n: i64) -> String {
+    if n == 1 {
+        "1 item".into()
+    } else {
+        format!("{n} items")
+    }
+}
 fn in_bin() -> i64 {
     let mut i = SHQUERYRBINFO {
         cbSize: size_of::<SHQUERYRBINFO>() as u32,
@@ -240,15 +250,21 @@ fn in_bin() -> i64 {
     let _ = unsafe { SHQueryRecycleBinW(None, &mut i) };
     i.i64NumItems
 }
-fn empty_bin() {
-    std::thread::spawn(|| unsafe {
+/// Tells how many are still in it afterwards.
+fn empty_bin() -> Receiver<i64> {
+    let (say, left) = channel();
+    std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = SHEmptyRecycleBinW(
             None,
             None,
             SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
         );
+        let n = in_bin();
+        IN_BIN.store(n, SeqCst);
+        let _ = say.send(n);
     });
+    left
 }
 
 // ---- The panel
@@ -332,6 +348,8 @@ pub struct Folders {
     looks: u32,
     /// What is on its way, in words, and how much of 100.
     pub busy: Option<(String, u32)>,
+    /// How many are left in the Recycle Bin, once Windows has emptied it.
+    emptying: Option<Receiver<i64>>,
     title: Option<Text>,
     asking: bool,
     bin: i64,
@@ -354,9 +372,7 @@ fn grid(w: f32, each: f32) -> (usize, f32) {
 impl Folders {
     pub fn new(size: u8, sort: u8) -> Folders {
         let groups = load_groups().unwrap_or_else(|| {
-            // Never writes over something it does not understand.
-            let h = crate::safety::mine();
-            let _ = std::fs::rename(h.join("folders.txt"), h.join("folders-not-read.txt"));
+            aside(&crate::safety::mine().join("folders.txt"));
             Groups::default()
         });
         let places = desktops();
@@ -384,6 +400,7 @@ impl Folders {
             letters: 0,
             looks: 0,
             busy: None,
+            emptying: None,
             title: None,
             asking: false,
             bin: 0,
@@ -439,7 +456,17 @@ impl Folders {
         if again {
             count()
         }
-        new
+        let Some(n) = self.emptying.as_ref().and_then(|r| r.try_recv().ok()) else {
+            return new;
+        };
+        self.emptying = None;
+        self.bin = n;
+        let text = match n {
+            0 => "The Recycle Bin is empty.".into(),
+            n => format!("{} could not be deleted.", items(n)),
+        };
+        self.note = Note::new(text, self.undo.is_some());
+        true
     }
     fn more_in_bin(&mut self, n: i64) {
         self.bin = (self.bin.max(0) + n).max(0);
@@ -780,9 +807,6 @@ impl Folders {
                 let group = self.card.filter(|c| *c != LOOK);
                 let plan = self.here().and_then(|d| files::paste(&d, group));
                 if let Some(p) = plan {
-                    if p.cut {
-                        clips::empty()
-                    }
                     return Some(Do::Work(p));
                 }
                 self.say("There is no file to paste.".into(), None)
@@ -794,6 +818,9 @@ impl Folders {
             d => return Some(d),
         }
         None
+    }
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
     }
     fn undo(&mut self, owner: HWND) -> Option<Do> {
         self.note = None;
@@ -810,7 +837,9 @@ impl Folders {
                     self.say("The old name could not come back.".into(), None)
                 }
             }
-            Some(Undo::Went(_, went, true)) => {
+            Some(Undo::Went(g, went, true)) => {
+                // Other files may still be on their way. Until these are back, you can ask again.
+                self.undo = Some(Undo::Went(g, went.clone(), true));
                 let back = |(was, now): (String, String)| {
                     let p = Path::new(&was);
                     let dir = p.parent()?.to_string_lossy().into_owned();
@@ -1329,11 +1358,8 @@ impl Folders {
             Act::EmptyYes => {
                 self.asking = false;
                 self.sel = Some(Act::Bin);
-                empty_bin();
-                self.bin = 0;
-                IN_BIN.store(0, SeqCst);
-                self.undo = None;
-                self.say("The Recycle Bin is empty.".into(), None)
+                self.emptying = Some(empty_bin());
+                self.say("Emptying the Recycle Bin.".into(), None)
             }
             Act::Undo => return self.undo(owner),
             Act::Cancel if self.busy.is_some() => return Some(Do::Stop),
@@ -1976,13 +2002,6 @@ impl Folders {
             );
             return;
         }
-        let items = |n: i64| {
-            if n == 1 {
-                "1 item".to_string()
-            } else {
-                format!("{n} items")
-            }
-        };
         if self.asking {
             g.text(
                 &format!("Delete {} for good?", items(self.bin)),

@@ -120,7 +120,12 @@ fn work(asked: Receiver<Say>, list: Arc<Mutex<Vec<Song>>>, tell: isize, message:
                 }
             }
         }
-        let new = m.as_ref().and_then(|m| all(m).ok()).unwrap_or_default();
+        // When Windows' side of it is gone, the next question asks for a new one.
+        let now = m.as_ref().and_then(|m| all(m).ok());
+        if now.is_none() {
+            m = None
+        }
+        let new = now.unwrap_or_default();
         let mut l = list.lock().unwrap_or_else(|e| e.into_inner());
         if *l != new {
             *l = new;

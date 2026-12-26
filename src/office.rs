@@ -14,6 +14,7 @@ use windows::{
             Threading::*,
             Variant::{VARIANT, VT_ERROR},
         },
+        UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible},
     },
     core::*,
 };
@@ -55,10 +56,25 @@ impl App {
 }
 /// The hidden program that belongs to this helper, so it can be ended when it hangs.
 static MINE: AtomicU32 = AtomicU32::new(0);
-/// Ends the hidden Office program that was started here. Never one you opened yourself.
+/// You opened a file of yours meanwhile, and Windows gave it to the hidden program. A question that hangs is another kind of window.
+fn yours(id: u32) -> bool {
+    [w!("OpusApp"), w!("XLMAIN"), w!("PPTFrameClass")]
+        .into_iter()
+        .any(|class| {
+            let mut last = None;
+            while let Ok(h) = unsafe { FindWindowExW(None, last, class, None) } {
+                if crate::safety::pid(h) == id && unsafe { IsWindowVisible(h) }.as_bool() {
+                    return true;
+                }
+                last = Some(h)
+            }
+            false
+        })
+}
+/// Ends the hidden Office program that was started here. Never one you use yourself.
 pub fn kill() {
     let id = MINE.swap(0, SeqCst);
-    if id != 0 {
+    if id != 0 && !yours(id) {
         unsafe {
             if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, id) {
                 let _ = TerminateProcess(h, 1);
@@ -273,10 +289,28 @@ fn work(app: App, class: GUID, before: &[u32], from: &Path, to: &Path, modern: b
         };
         Ok(())
     })();
-    if shared {
+    let all = match app {
+        App::Word => "Documents",
+        App::Excel => "Workbooks",
+        App::Point => "Presentations",
+    };
+    // While you type in a cell, Excel does not even answer how many are open.
+    let count = o.part(all).and_then(|p| i32::try_from(&p.get("Count")?));
+    if shared || count != Ok(0) && new.iter().any(|p| yours(*p)) {
         if let Some(m) = macros {
             let _ = o.set("AutomationSecurity", m);
         }
+        if !shared {
+            // Started by another program, Word asks nothing by itself. Now it must ask before your file is lost: this is "all" in each of them.
+            let all = match app {
+                App::Word => -1,
+                App::Excel => 1,
+                App::Point => 2,
+            };
+            let _ = o.set("DisplayAlerts", all);
+        }
+        // Without this Excel would end when nobody talks to it any more.
+        let _ = o.set("UserControl", true);
     } else {
         let _ = o.call("Quit", &[]);
     }

@@ -85,6 +85,9 @@ pub fn change(to: Way) {
     let Some(old) = now().filter(|o| *o != to) else {
         return;
     };
+    // Changed twice within the ten seconds: you can still go back to the first one.
+    let first = waits().filter(|w| w.1 > Instant::now());
+    let old = first.map_or(old, |w| w.0);
     let i = WAYS.iter().position(|w| w.0 == old).unwrap();
     let until = secs() + WAIT + 3;
     if crate::bits::save(FILE, &format!("{i} {until}")).is_err() {

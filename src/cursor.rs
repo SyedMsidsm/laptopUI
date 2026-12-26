@@ -825,17 +825,12 @@ pub fn mark() -> u64 {
 pub fn restore() {
     let _ = unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, None, Default::default()) };
 }
-fn path() -> std::path::PathBuf {
-    crate::safety::mine().join("pointer.txt")
-}
+const FILE: &str = "pointer.txt";
 pub fn load() -> Look {
-    std::fs::read_to_string(path()).map_or_else(|_| Look::default(), |t| Look::read(&t))
+    crate::bits::load(FILE).map_or_else(Look::default, |t| Look::read(&t))
 }
-/// Writes next to the old file first, so a power cut never leaves half a file.
 pub fn save(l: &Look) -> std::io::Result<()> {
-    let new = path().with_extension("new");
-    std::fs::write(&new, l.text())?;
-    std::fs::rename(new, path())
+    crate::bits::save(FILE, &l.text())
 }
 
 #[cfg(test)]

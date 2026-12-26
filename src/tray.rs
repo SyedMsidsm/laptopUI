@@ -278,13 +278,22 @@ pub fn first(h: HWND) {
 fn window(i: u32) -> HWND {
     HWND(i as i32 as isize as *mut _)
 }
+fn there(h: HWND) -> bool {
+    unsafe { IsWindow(Some(h)) }.as_bool()
+}
 /// The icons to show. Programs that ended without a word are dropped.
 pub fn icons() -> Vec<Icon> {
     TRAY.with_borrow_mut(|t| {
-        t.all
-            .retain(|i| unsafe { IsWindow(Some(window(i.hwnd))) }.as_bool());
+        // `free` gives false, so what it gets goes from the list too.
+        let free = |i: isize| {
+            if i != 0 {
+                let _ = unsafe { DestroyIcon(HICON(i as *mut _)) };
+            }
+            false
+        };
+        t.all.retain(|i| there(window(i.hwnd)) || free(i.icon));
         t.marks
-            .retain(|h, _| unsafe { IsWindow(Some(HWND(*h as *mut _))) }.as_bool());
+            .retain(|h, m| there(HWND(*h as *mut _)) || free(m.icon));
         t.all
             .iter()
             .filter(|i| !i.hidden && i.icon != 0)
@@ -340,6 +349,9 @@ impl Album {
         self.of(g, &i)
     }
     pub fn of(&mut self, g: &Gfx, i: &Icon) -> Option<&Pics> {
+        if !self.0.contains_key(&(i.hwnd, i.id)) {
+            self.0.retain(|k, _| there(window(k.0)))
+        }
         let e = self.0.entry((i.hwnd, i.id)).or_insert((0, None));
         if e.0 != i.round {
             *e = (

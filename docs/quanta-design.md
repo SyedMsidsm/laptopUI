@@ -47,7 +47,7 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 | Strip | The Windows taskbar is hidden and hidden again when Windows shows it. The old state is saved first |
 | Start search | A list of all file names on disk, read only while Start is open. Text inside documents comes from Windows' own search |
 | Folders | A small list of groups. New files on the desktop show up by themselves |
-| Clipboard | Saved on disk and locked with a key that Windows keeps for your account. Keeps everything until you delete it. Pause button |
+| Clipboard | Saved on disk and locked with a key that Windows keeps for your account. Keeps everything until you delete it. The Delete button deletes all except pinned, or only the copies you choose. Pause button |
 | Teleprompter | Moves at your own learned speed while you talk, stops when you stop, and the mouse wheel puts it right. Hidden from people when you share your screen |
 | Task manager | Asks Windows for the numbers directly. One line of history every 5 minutes, about 2 to 3 MB for 30 days. End task asks the app to close first |
 | Converter | Rust libraries for PDF, pictures, text and EPUB. Office files to PDF use your installed Office. Without Office, those choices do not show. Video and sound use the parts that Windows already has, and the graphics chip |

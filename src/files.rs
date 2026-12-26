@@ -162,6 +162,14 @@ impl Job {
         }
     }
 }
+/// Quanta ends or starts again: a file that is only half there would be lost, so the last one stops in order.
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop();
+        // shortcut: 20 seconds, less than `safety::off` waits. A drive that answers slower is cut off after all.
+        let _ = self.end.recv_timeout(Duration::from_secs(20));
+    }
+}
 fn carry(p: &Plan, work: Work) -> Result<Vec<(String, String)>> {
     unsafe {
         let o: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
@@ -172,7 +180,7 @@ fn carry(p: &Plan, work: Work) -> Result<Vec<(String, String)>> {
         let w: IFileOperationProgressSink = Watch(new.clone(), work).into();
         for (from, to, name) in &p.ways {
             // Cut and pasted into the same place: it is already there.
-            if p.cut && Path::new(from).parent() == Some(Path::new(to)) {
+            if p.cut && Path::new(&from.to_lowercase()).parent() == Some(Path::new(&to.to_lowercase())) {
                 continue;
             }
             let (Ok(i), Ok(d)) = (item(from), item(to)) else {
@@ -550,6 +558,7 @@ impl Sheet for With {
 
 // ---- About this file
 pub struct About {
+    folder: bool,
     path: String,
     rows: Vec<(&'static str, String)>,
     /// Bytes and files so far, for a folder.
@@ -613,6 +622,7 @@ impl About {
         }
         About {
             path: path.into(),
+            folder,
             rows,
             size,
         }
@@ -624,7 +634,7 @@ impl About {
         } else {
             " so far"
         };
-        match (Path::new(&self.path).is_dir(), n) {
+        match (self.folder, n) {
             (false, _) if b < 1024 => format!("{b} bytes"),
             (false, _) => crate::ring::weigh(b),
             (_, 0) if end.is_empty() => "Empty".into(),
@@ -808,6 +818,8 @@ mod tests {
             (one.clone(), "first".into())
         );
         assert!(go(&one, &a, "", true).is_empty() && read(&one) == "first");
+        let loud = PathBuf::from(s(a.clone()).to_uppercase());
+        assert!(go(&one, &loud, "", true).is_empty() && read(&one) == "first");
         // A folder counts as one, whatever is in it.
         write(&s(b.join("deep.txt")), "x");
         let went = go(&s(b.clone()), &a, "", false);
@@ -850,6 +862,21 @@ mod tests {
                 && read(&s(b.join("there.txt"))) == "third"
         );
         assert!(rename(&s(b.clone()), "c.d").unwrap().ends_with("c.d"));
+        std::fs::remove_dir_all(d).unwrap()
+    }
+    #[test]
+    fn ending_leaves_no_half_file() {
+        let d = std::env::temp_dir().join(format!("quanta-job-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("to")).unwrap();
+        std::fs::write(d.join("big"), vec![7u8; 300 << 20]).unwrap();
+        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+        let ways = vec![(s(d.join("big")), s(d.join("to")), String::new())];
+        let j = Job::new(Plan { ways, cut: true, why: Why::Keep }, 0, 0);
+        thread::sleep(Duration::from_millis(30));
+        drop(j);
+        // It either stayed or arrived, and all of it.
+        let whole = |p: PathBuf| std::fs::read(p).is_ok_and(|b| b.len() == 300 << 20 && b.ends_with(&[7]));
+        assert!(whole(d.join("big")) ^ whole(d.join("to").join("big")));
         std::fs::remove_dir_all(d).unwrap()
     }
     #[test]

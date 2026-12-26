@@ -202,6 +202,10 @@ fn crypt(b: &[u8], close: bool) -> Result<Vec<u8>> {
                 &mut o,
             )?
         }
+        // Nothing in it may come without a place at all.
+        if o.pbData.is_null() {
+            return Ok(vec![]);
+        }
         let v = std::slice::from_raw_parts(o.pbData, o.cbData as usize).to_vec();
         LocalFree(Some(HLOCAL(o.pbData.cast())));
         Ok(v)
@@ -1216,6 +1220,7 @@ pub fn day(s: &SYSTEMTIME) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{gfx::Rect, ui::Act};
     /// A store in a folder of its own, that never touches your clipboard.
     fn store(name: &str) -> (Clips, PathBuf) {
         let d = std::env::temp_dir().join(format!("quanta-{name}-{}", std::process::id()));
@@ -1320,6 +1325,37 @@ mod tests {
         c.delete(|x| x.id == fresh);
         flushed(&c);
         assert_eq!(open_at(&d).all.len(), 1);
+        fs::remove_dir_all(d).unwrap()
+    }
+    #[test]
+    fn delete_the_chosen_or_all() {
+        let (mut c, d) = store("chosen");
+        let ids: Vec<u64> = (0..5).map(|i| copy(&mut c, &format!("n{i}"))).collect();
+        let g = c.make(Some(ids[1]));
+        c.pin(ids[0]);
+        let left = |c: &Clips| -> Vec<usize> { (0..5).filter(|i| c.get(ids[*i]).is_some()).collect() };
+        let r = Rect::new(0.0, 0.0, 1040.0, 434.0);
+        let mut b = crate::bar::Bar::new(false, &mut c);
+        let mut act = |a: Act, c: &mut Clips| b.act(&a, None, c, r);
+        act(Act::Many(1), &mut c);
+        // A second click takes it out again. A pinned thing goes too when you choose it.
+        for i in [0, 2, 3, 3] {
+            act(Act::Clip(ids[i]), &mut c)
+        }
+        assert_eq!(left(&c), [0, 1, 2, 3, 4], "choosing deletes nothing");
+        act(Act::Many(2), &mut c);
+        assert_eq!(left(&c), [1, 3, 4]);
+        act(Act::Undo, &mut c);
+        assert_eq!(left(&c), [0, 1, 2, 3, 4]);
+        // In a group only that group goes, and what is pinned stays.
+        act(Act::Tab(g), &mut c);
+        act(Act::Many(1), &mut c);
+        act(Act::Many(3), &mut c);
+        assert_eq!(left(&c), [0, 2, 3, 4]);
+        act(Act::Tab(0), &mut c);
+        act(Act::Many(1), &mut c);
+        act(Act::Many(3), &mut c);
+        assert_eq!(left(&c), [0]);
         fs::remove_dir_all(d).unwrap()
     }
     #[test]

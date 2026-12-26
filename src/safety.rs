@@ -369,11 +369,16 @@ pub fn keep_guarded(guard: u32) {
     std::thread::spawn(move || {
         let mut g = guard;
         loop {
+            let t = Instant::now();
             if let Some(h) = open(g, PROCESS_SYNCHRONIZE) {
                 unsafe {
                     WaitForSingleObject(h, INFINITE);
                     let _ = CloseHandle(h);
                 }
+            }
+            // One that ends at once must not start hundreds of others.
+            if t.elapsed().as_secs() < 1 {
+                sleep(Duration::from_secs(1))
             }
             match start(&["guard", &std::process::id().to_string()]) {
                 Ok(c) => g = c.id(),

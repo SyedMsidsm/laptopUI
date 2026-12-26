@@ -108,6 +108,8 @@ struct Ghost {
 }
 /// The room around it for its shadow.
 const ROUND: f32 = 30.0;
+/// What was on before airplane mode, also after Quanta starts again.
+const AIR: &str = "air.txt";
 /// The teleprompter in its window under the webcam.
 struct Prompt {
     s: Surface,
@@ -639,7 +641,10 @@ impl Desk {
                 vol: None,
                 mic_off: None,
                 night: false,
-                before: None,
+                before: bits::load(AIR).and_then(|t| {
+                    let (w, b) = t.split_once(' ')?;
+                    Some((w.parse().ok()?, b.parse().ok()?))
+                }),
                 front: HWND::default(),
                 open: false,
                 full: false,
@@ -1060,6 +1065,13 @@ impl Desk {
         }
         self.more_time()?;
         if due(&mut self.screens_at) && monitors() != self.monitors {
+            // Files on their way arrive first.
+            if self.more.job.is_some() {
+                self.screens_at = ms(1000);
+                return Ok(());
+            }
+            // Dropping it saves what you typed last.
+            self.prompter = None;
             crate::clips::settle();
             std::process::exit(safety::AGAIN)
         }
@@ -3418,16 +3430,21 @@ impl Desk {
             }
             Act::Air => match self.before.take() {
                 None => {
-                    self.before = Some((self.sys.wifi == Some(true), self.sys.blue == Some(true)));
+                    let old = (self.sys.wifi == Some(true), self.sys.blue == Some(true));
+                    self.before = Some(old);
+                    let _ = bits::save(AIR, &format!("{} {}", old.0, old.1));
                     self.sys.wifi = self.sys.wifi.map(|_| false);
                     self.sys.blue = self.sys.blue.map(|_| false);
                     self.sys.net = None;
                     ask(Ask::Fly(false, false))
                 }
-                Some((w, b)) => ask(Ask::Fly(
-                    w || self.sys.wifi == Some(true),
-                    b || self.sys.blue == Some(true),
-                )),
+                Some((w, b)) => {
+                    let _ = bits::save(AIR, "");
+                    ask(Ask::Fly(
+                        w || self.sys.wifi == Some(true),
+                        b || self.sys.blue == Some(true),
+                    ))
+                }
             },
             Act::Night => {
                 self.night = !self.night && sys::night(true);

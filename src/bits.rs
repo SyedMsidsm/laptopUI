@@ -948,22 +948,61 @@ pub fn installed(tell: isize, message: u32) -> Receiver<Vec<Entry>> {
     news
 }
 
-/// Writes next to the old file first, so a power cut never leaves half a file.
+/// Writes next to the old file first, and only when all of it is on the disk it takes its place. So a power cut never leaves half a file.
 pub fn save(name: &str, text: &str) -> std::io::Result<()> {
     save_to(&crate::safety::mine().join(name), text)
 }
-pub fn save_to(f: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub fn save_to(f: &std::path::Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let new = f.with_extension("new");
-    std::fs::write(&new, text)?;
+    let mut o = std::fs::File::create(&new)?;
+    std::io::Write::write_all(&mut o, text.as_ref())?;
+    o.sync_all()?;
+    drop(o);
     std::fs::rename(new, f)
 }
+/// None: there is no such file, or it can't be read and was put aside.
 pub fn load(name: &str) -> Option<String> {
-    std::fs::read_to_string(crate::safety::mine().join(name)).ok()
+    load_from(&crate::safety::mine().join(name))
+}
+fn load_from(f: &std::path::Path) -> Option<String> {
+    use std::io::ErrorKind::*;
+    for _ in 0..10 {
+        match std::fs::read_to_string(f) {
+            Ok(t) => return Some(t),
+            Err(e) if e.kind() == NotFound => return None,
+            Err(e) if e.kind() == InvalidData => break,
+            // Another program, like a virus scanner, may hold it for a moment.
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    // shortcut: a file that stays locked can't be put aside either. Make `save` refuse it if that ever happens.
+    aside(f);
+    None
+}
+/// Out of the way, so that the next save never writes over something Quanta does not understand.
+pub fn aside(f: &std::path::Path) {
+    let (name, end) = (f.file_stem(), f.extension());
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    let _ = std::fs::rename(f, f.with_file_name(format!("{}-not-read.{}", part(name), part(end))));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unreadable_is_put_aside() {
+        let d = std::env::temp_dir().join(format!("quanta-bits-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("list.txt");
+        assert!(load_from(&f).is_none());
+        save_to(&f, "one").unwrap();
+        assert_eq!(load_from(&f).as_deref(), Some("one"));
+        std::fs::write(&f, [0xFF, 0xFE, 0xFF]).unwrap();
+        assert!(load_from(&f).is_none() && !f.exists());
+        save_to(&f, "new").unwrap();
+        assert_eq!(std::fs::read(d.join("list-not-read.txt")).unwrap(), [0xFF, 0xFE, 0xFF]);
+        std::fs::remove_dir_all(d).unwrap()
+    }
     #[test]
     fn text_box() {
         let mut t = Text::empty(10);

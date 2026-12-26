@@ -121,14 +121,18 @@ fn work(asked: Receiver<Ask>, say: Sender<Sys>, tell: isize, message: u32) {
     }
     let mut s = Sys::default();
     let (mut wifi, mut light) = (Wifi::new(), Light::new().ok());
-    let began = Instant::now();
+    let (began, mut tried) = (Instant::now(), Instant::now());
     let post = |s: &Sys| {
         let _ = say.send(s.clone());
         let _ = unsafe { PostMessageW(Some(HWND(tell as *mut _)), message, WPARAM(0), LPARAM(0)) };
     };
     while let Ok(a) = asked.recv() {
-        // Right after you sign in, Windows may not have these ready yet.
-        if began.elapsed().as_secs() < 120 {
+        // Windows' own service may have started again, and then the old line to it is dead.
+        wifi = wifi.filter(|w| Wifi::cards(w.h).contains(&w.card));
+        // Right after you sign in, Windows may not have these ready yet. Later once a minute is enough.
+        let missing = wifi.is_none() || light.is_none();
+        if missing && (began.elapsed().as_secs() < 120 || tried.elapsed().as_secs() >= 60) {
+            tried = Instant::now();
             wifi = wifi.or_else(Wifi::new);
             light = light.or_else(|| Light::new().ok())
         }
@@ -230,6 +234,9 @@ fn work(asked: Receiver<Ask>, say: Sender<Sys>, tell: isize, message: u32) {
             s.helpers = switches::helpers();
             if full {
                 s.bright = light.as_ref().and_then(|l| l.get().ok());
+                if s.bright.is_none() {
+                    light = None
+                }
                 s.outs = ends(eRender).unwrap_or_default();
                 s.mics = ends(eCapture).unwrap_or_default();
                 s.voices = switches::voices();
@@ -319,24 +326,25 @@ fn ends(way: EDataFlow) -> Result<Vec<Out>> {
             .and_then(|d| id_of(&d))
             .unwrap_or_default();
         let all = e.EnumAudioEndpoints(way, DEVICE_STATE_ACTIVE)?;
-        (0..all.GetCount()?)
-            .map(|i| {
-                let d = all.Item(i)?;
-                let id = id_of(&d)?;
+        // One that is just going away must not hide the others.
+        Ok((0..all.GetCount()?)
+            .filter_map(|i| {
+                let d = all.Item(i).ok()?;
+                let id = id_of(&d).ok()?;
                 let kind = d
-                    .OpenPropertyStore(STGM_READ)?
-                    .GetValue(&PKEY_AudioEndpoint_FormFactor)
+                    .OpenPropertyStore(STGM_READ)
+                    .and_then(|p| p.GetValue(&PKEY_AudioEndpoint_FormFactor))
                     .ok()
                     .and_then(|v| u32::try_from(&v).ok())
                     .unwrap_or(10);
-                Ok(Out {
+                Some(Out {
                     used: id == used,
                     name: text_of(&d),
                     id,
                     kind,
                 })
             })
-            .collect()
+            .collect())
     }
 }
 /// Windows has no official way to choose the output; this one is what every sound switcher uses.
@@ -522,6 +530,11 @@ fn profile(name: &str, auth: &str, key: &str) -> String {
         "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{n}</name><SSIDConfig><SSID><hex>{hex}</hex><name>{n}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security>{lock}</security></MSM></WLANProfile>"
     )
 }
+impl Drop for Wifi {
+    fn drop(&mut self) {
+        unsafe { WlanCloseHandle(self.h, None) };
+    }
+}
 impl Wifi {
     fn new() -> Option<Wifi> {
         unsafe {
@@ -529,13 +542,24 @@ impl Wifi {
             if WlanOpenHandle(2, None, &mut v, &mut h) != 0 {
                 return None;
             }
+            let card = Self::cards(h).first().copied();
+            if card.is_none() {
+                WlanCloseHandle(h, None);
+            }
+            Some(Wifi { h, card: card? })
+        }
+    }
+    fn cards(h: HANDLE) -> Vec<GUID> {
+        unsafe {
             let mut l = std::ptr::null_mut();
             if WlanEnumInterfaces(h, None, &mut l) != 0 {
-                return None;
+                return vec![];
             }
-            let card = ((*l).dwNumberOfItems > 0).then(|| (*l).InterfaceInfo[0].InterfaceGuid);
+            let n = (*l).dwNumberOfItems as usize;
+            let all = std::slice::from_raw_parts((*l).InterfaceInfo.as_ptr(), n);
+            let v = all.iter().map(|c| c.InterfaceGuid).collect();
             WlanFreeMemory(l.cast());
-            Some(Wifi { h, card: card? })
+            v
         }
     }
     fn current(&self) -> Option<String> {
@@ -886,10 +910,10 @@ pub fn watch_light(window: HWND, message: u32) {
                 PostMessageW(Some(HWND(h as *mut _)), message, what, LPARAM(0))?
             }
         };
-        // Right after you sign in it may not be ready yet.
-        for _ in 0..5 {
+        // Right after you sign in it may not be ready yet, and later it can break. Some laptops never have it.
+        for i in 0.. {
             let _ = hear();
-            thread::sleep(Duration::from_secs(20))
+            thread::sleep(Duration::from_secs(if i < 5 { 20 } else { 300 }))
         }
     });
 }

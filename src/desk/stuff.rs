@@ -11,13 +11,16 @@ impl Desk {
             self.with_folders(|f, _, _| {
                 f.note = Note::new(
                     "One thing at a time. The first files are still on their way.".into(),
-                    false,
+                    f.can_undo(),
                 )
             });
             self.panel_dirty = true;
             return;
         }
         if !p.ways.is_empty() {
+            if p.cut && matches!(p.why, Why::Paste(_)) {
+                crate::clips::empty()
+            }
             self.more.job = Some(Job::new(p, self.strip.hwnd.0 as isize, ui::NEWS));
             self.show_work()
         }
@@ -48,7 +51,7 @@ impl Desk {
     }
     pub fn files_news(&mut self) -> Result<()> {
         if let Some(went) = self.more.job.as_ref().and_then(Job::done) {
-            let plan = self.more.job.take().unwrap().plan;
+            let plan = self.more.job.take().unwrap().plan.clone();
             self.panel_dirty = true;
             if self
                 .with_folders(|f, _, _| f.done(&plan, went.clone()))

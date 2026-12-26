@@ -780,8 +780,11 @@ pub fn icon_pixels(i: HICON, side: i32) -> Option<Vec<u8>> {
             &mut bits,
             None,
             0,
-        )
-        .ok()?;
+        );
+        let Ok(b) = b else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
         let old = SelectObject(dc, b.into());
         let n = (side * side * 4) as usize;
         let shot = |f| {

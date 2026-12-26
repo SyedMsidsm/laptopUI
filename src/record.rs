@@ -524,6 +524,7 @@ fn film(
     match unsafe { tape.w.Finalize() } {
         Ok(()) if went => "done",
         Ok(()) if shown >= 0 => "cut",
+        Err(_) if shown >= 0 => "left",
         _ => "bad",
     }
 }

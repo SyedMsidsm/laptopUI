@@ -374,7 +374,8 @@ fn end(p: &Proc) -> &'static str {
         ) else {
             return "Windows did not let Quanta end this one.";
         };
-        let mut critical = BOOL(0);
+        // When Windows does not say, it is one that must stay.
+        let mut critical = TRUE;
         let _ = IsProcessCritical(h, &mut critical);
         let same = watch::birth(h) == p.born;
         let out = if !same {

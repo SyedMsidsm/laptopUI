@@ -402,6 +402,11 @@ fn blocks(mut pages: Vec<Vec<Row>>) -> Doc {
         if i > 0 {
             out.push(Block::Page)
         }
+        if rows.is_empty() {
+            let t = format!("[Page {} has no text that can be read. It may be a picture.]", i + 1);
+            out.push(Block::Para(vec![run(&t)]));
+            continue;
+        }
         for part in columns(rows) {
             let end = part.iter().map(Row::end).fold(f32::MIN, f32::max);
             let start = part.iter().map(Row::x).fold(f32::MAX, f32::min);
@@ -507,6 +512,12 @@ mod tests {
             .collect::<String>()
             .replace("52", "25");
         assert_eq!(rows(put(&page, 100.0, 50.0))[0].text(), "سلام 25");
+    }
+    #[test]
+    fn says_which_page_has_no_text() {
+        let d = blocks(vec![rows(put("words", 50.0, 50.0)), vec![]]);
+        let t = crate::words::to_text(&d);
+        assert!(t.starts_with("words") && t.contains("Page 2 has no text"), "{t}")
     }
     #[test]
     fn two_columns() {

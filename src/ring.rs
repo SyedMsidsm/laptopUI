@@ -739,6 +739,10 @@ impl Ring {
         }
     }
     fn choose(&mut self, t: To) {
+        // The file went away while you held it. The ring already says so.
+        if self.files.is_empty() {
+            return;
+        }
         self.way = Some(t);
         self.on = None;
         self.held.clear();

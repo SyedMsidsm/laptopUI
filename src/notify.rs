@@ -100,12 +100,15 @@ fn door() -> Result<IQuiet> {
     unsafe { CoCreateInstance(&id, None, CLSCTX_LOCAL_SERVER) }
 }
 fn quiet() -> Option<bool> {
+    profile().map(|p| p != LOUD)
+}
+fn profile() -> Option<String> {
     unsafe {
         let mut p = PWSTR::null();
         door().ok()?.get(&mut p).ok().ok()?;
         let s = p.to_string().ok()?;
         CoTaskMemFree(Some(p.0.cast()));
-        Some(s != LOUD)
+        Some(s)
     }
 }
 fn set_quiet(on: bool) -> bool {
@@ -123,8 +126,13 @@ pub fn restore() {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
-        // Later, when Windows is not ready.
-        if set_quiet(old.trim() == "on") {
+        // "Alarms only" is never Quanta's doing: you chose it meanwhile, so it stays. Later, when Windows is not ready.
+        let back = match profile() {
+            Some(p) if p != CALM => true,
+            Some(_) => set_quiet(old.trim() == "on"),
+            None => false,
+        };
+        if back {
             let _ = std::fs::remove_file(note());
         }
     }
@@ -249,11 +257,14 @@ fn work(asked: Receiver<Ask>, state: Arc<Mutex<State>>, tell: isize, message: u3
                 }
             }
         }
-        let mut list = match &l {
-            _ if test && made().is_some() => made().unwrap(),
-            Some(l) if may => read(l).unwrap_or_default(),
-            _ => vec![],
+        let now = match &l {
+            _ if test && made().is_some() => made(),
+            Some(l) if may => read(l).ok(),
+            _ => Some(vec![]),
         };
+        // Windows did not answer: what was there still counts, or all of it would look new the next time.
+        let answered = now.is_some();
+        let mut list = now.unwrap_or_else(|| lock().list.clone());
         sort(&mut list);
         let ids: HashSet<u32> = list.iter().map(|n| n.id).collect();
         let mut fresh: Vec<New> = match &seen {
@@ -264,7 +275,9 @@ fn work(asked: Receiver<Ask>, state: Arc<Mutex<State>>, tell: isize, message: u3
                 .collect(),
             _ => vec![],
         };
-        seen = Some(ids);
+        if answered {
+            seen = Some(ids)
+        }
         if std::mem::take(&mut ended) {
             fresh.push(New {
                 id: 0,
