@@ -261,8 +261,12 @@ unsafe extern "system" fn changed(
 ) {
     if object == 0 && child == 0 && unsafe { GetAncestor(h, GA_ROOT) } == h {
         // Windows shows what you drag in a small window of its own. So at rest nothing has to watch the mouse.
-        if e == EVENT_OBJECT_SHOW && apps::class(h) == "SysDragImage" {
-            ui::push(Ev::Drag)
+        if e == EVENT_OBJECT_SHOW {
+            match apps::class(h).as_str() {
+                "SysDragImage" => ui::push(Ev::Drag),
+                apps::SIGN => apps::hide_sign(h),
+                _ => {}
+            }
         }
         ui::push(Ev::Changed)
     } else if object == 0 && child == 0 && !unsafe { IsWindow(Some(h)) }.as_bool() {
@@ -1901,6 +1905,7 @@ impl Desk {
                 self.weather_news();
                 self.mail_news()?;
                 self.files_news()?;
+                self.film_news()?;
                 if self.more_stale() {
                     self.refresh()
                 }

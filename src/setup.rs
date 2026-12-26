@@ -28,6 +28,9 @@ pub struct Settings {
     pub green: bool,
     /// Start shows the files you opened last.
     pub recent: bool,
+    /// Films of the screen take the laptop's sound and your microphone.
+    pub sound: bool,
+    pub mic: bool,
 }
 pub const SIZES: [&str; 3] = ["Large icons", "Medium icons", "Small icons"];
 pub const SORTS: [&str; 4] = ["Name", "Date", "Type", "Size"];
@@ -44,13 +47,13 @@ impl Settings {
             (self.cards, "cards"),
             (self.lock, "lock"),
             (self.green, "green"),
+            (!self.recent, "no recent"),
+            (!self.sound, "no sound"),
+            (self.mic, "mic"),
         ] {
             if on {
                 s += &format!("{name}\n")
             }
-        }
-        if !self.recent {
-            s += "no recent\n"
         }
         s + &format!("size\t{}\nsort\t{}\n", self.size, self.sort)
     }
@@ -65,6 +68,8 @@ impl Settings {
             lock: false,
             green: false,
             recent: true,
+            sound: true,
+            mic: false,
         };
         let small =
             |v: &str, most: usize, d| v.parse().ok().filter(|n| (*n as usize) < most).unwrap_or(d);
@@ -81,6 +86,8 @@ impl Settings {
                 ["lock"] => x.lock = true,
                 ["green"] => x.green = true,
                 ["no recent"] => x.recent = false,
+                ["no sound"] => x.sound = false,
+                ["mic"] => x.mic = true,
                 ["size", v] => x.size = small(v, SIZES.len(), 1),
                 ["sort", v] => x.sort = small(v, SORTS.len(), 0),
                 _ => {}
@@ -406,6 +413,8 @@ mod tests {
             cards: true,
             lock: false,
             green: true,
+            sound: false,
+            mic: true,
         };
         assert_eq!(s.city.as_ref().unwrap().name, "New York");
         assert_eq!(Settings::parse(&s.text()), s);

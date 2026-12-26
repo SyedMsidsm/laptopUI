@@ -937,6 +937,13 @@ pub fn installed(tell: isize, message: u32) -> Receiver<Vec<Entry>> {
         v.sort_by(|a, b| a.low.cmp(&b.low).then(a.id.cmp(&b.id)));
         let _ = say.send(v);
         let _ = unsafe { PostMessageW(Some(HWND(tell as *mut _)), message, WPARAM(0), LPARAM(0)) };
+        find::JOBS.get_or_init(|| {
+            let all = apps::jobs().into_iter().map(|n| (find::fold(&n), n));
+            // Internet Explorer is gone, but its jobs are still in the list.
+            all.filter(|(low, _)| !low.contains("internet explorer"))
+                .map(|(low, n)| (n, low))
+                .collect()
+        });
     });
     news
 }

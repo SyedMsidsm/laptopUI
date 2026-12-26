@@ -134,6 +134,16 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         }
     }
 }
+/// The next one, or the one before. The same thing can be on a page twice. Only the first counts here, or a reader would go in circles for ever.
+fn beside(all: &[Item], k: usize, next: bool) -> Option<&Item> {
+    let first = |j: &usize| all.iter().position(|i| i.act == all[*j].act) == Some(*j);
+    let j = if next {
+        (k + 1..all.len()).find(first)
+    } else {
+        (0..k).rev().find(first)
+    };
+    all.get(j?)
+}
 impl IRawElementProviderFragment_Impl for Node_Impl {
     fn Navigate(&self, d: NavigateDirection) -> Result<IRawElementProviderFragment> {
         let all = self.view()?.items;
@@ -141,15 +151,15 @@ impl IRawElementProviderFragment_Impl for Node_Impl {
         let Some(a) = &self.act else {
             return match d {
                 NavigateDirection_FirstChild => to(all.first()),
-                NavigateDirection_LastChild => to(all.last()),
+                NavigateDirection_LastChild => to(beside(&all, all.len(), false)),
                 _ => none(),
             };
         };
         let k = all.iter().position(|i| i.act == *a);
         match d {
             NavigateDirection_Parent => node(self.h, None),
-            NavigateDirection_NextSibling => to(k.and_then(|k| all.get(k + 1))),
-            NavigateDirection_PreviousSibling => to(k.and_then(|k| all.get(k.checked_sub(1)?))),
+            NavigateDirection_NextSibling => to(k.and_then(|k| beside(&all, k, true))),
+            NavigateDirection_PreviousSibling => to(k.and_then(|k| beside(&all, k, false))),
             _ => none(),
         }
     }
@@ -258,5 +268,27 @@ impl IRangeValueProvider_Impl for Node_Impl {
     }
     fn SmallChange(&self) -> Result<f64> {
         Ok(2.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::Rect;
+    #[test]
+    fn no_circles() {
+        let one = |n| Item {
+            act: Act::Do(0, n),
+            r: Rect::new(0.0, 0.0, 1.0, 1.0),
+            name: String::new(),
+            kind: Kind::Button,
+        };
+        let all = [one(1), one(2), one(1), one(3), one(3)];
+        let go = |k, next| beside(&all, k, next).map(|i| i.act.clone());
+        assert_eq!(go(0, true), Some(Act::Do(0, 2)));
+        assert_eq!(go(1, true), Some(Act::Do(0, 3)));
+        assert_eq!(go(3, true), None);
+        assert_eq!(go(all.len(), false), Some(Act::Do(0, 3)));
+        assert_eq!(go(3, false), Some(Act::Do(0, 2)));
     }
 }

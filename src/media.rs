@@ -1,4 +1,4 @@
-//! Video and sound, read and written by the parts Windows already has. Only the helper program uses this.
+//! Video and sound, read and written by the parts Windows already has. Only the helper programs use this.
 use crate::convert::{FULL, Fail, Res, To, go, say};
 use std::{
     cmp::Reverse,
@@ -38,7 +38,7 @@ struct Src {
     video: Option<(u32, IMFMediaType)>,
     sound: Option<(u32, IMFMediaType)>,
 }
-fn attributes() -> Result<IMFAttributes> {
+pub fn attributes() -> Result<IMFAttributes> {
     let mut a = None;
     unsafe { MFCreateAttributes(&mut a, 4)? };
     a.ok_or(MF_E_UNEXPECTED.into())
@@ -132,7 +132,7 @@ fn two(t: &IMFMediaType, k: &GUID) -> (u32, u32) {
 fn is(t: &IMFMediaType, kind: GUID) -> bool {
     unsafe { t.GetGUID(&MF_MT_SUBTYPE) == Ok(kind) }
 }
-fn kind(major: &GUID, sub: &GUID) -> Result<IMFMediaType> {
+pub fn kind(major: &GUID, sub: &GUID) -> Result<IMFMediaType> {
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, major)?;
@@ -348,7 +348,7 @@ impl Lane {
         Ok(())
     }
 }
-fn graphics() -> Result<IMFDXGIDeviceManager> {
+pub fn graphics() -> Result<(ID3D11Device, IMFDXGIDeviceManager)> {
     unsafe {
         let mut d = None;
         D3D11CreateDevice(
@@ -368,7 +368,7 @@ fn graphics() -> Result<IMFDXGIDeviceManager> {
         MFCreateDXGIDeviceManager(&mut token, &mut m)?;
         let m = m.ok_or(MF_E_UNEXPECTED)?;
         m.ResetDevice(&d, token)?;
-        Ok(m)
+        Ok((d, m))
     }
 }
 /// A stream goes over as it is.
@@ -541,7 +541,7 @@ pub fn run(p: &Path, to: &Path, want: To, q: u8, fast: bool, step: &mut dyn FnMu
     let same = want == To::Mp4 && of(MFVideoFormat_H264);
     let mut chip = None;
     if film && fast && !same {
-        let c = graphics()?;
+        let c = graphics()?.1;
         // VP9 pictures from the graphics chip need a third of a second each on their way back into it.
         if !of(MFVideoFormat_VP90) {
             s = open(p, Some(&c), true)?

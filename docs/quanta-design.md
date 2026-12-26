@@ -434,7 +434,7 @@ Not tested by me: the AMD graphics chip, a video straight from your phone, and a
 What is new:
 
 1. **Windows:** Alt+Tab, all windows with desktops (Win+Tab), side by side (Win+Z), pictures and a right-click menu for each logo, and an own logo for web apps.
-2. **Files:** rename, cut, copy and delete with undo, drives, a picture of the file you point at in Start, sums, Run, and screenshots.
+2. **Files:** rename, cut, copy and delete with undo, drives, a picture of the file you point at in Start, sums, Run, screenshots, and films of the screen.
 3. **Quick settings and time:** volume of each app, microphones, battery saver, hotspot, second screen, magnifier, captions, reading aloud, do not disturb, focus time and notifications.
 4. **Task manager:** start-up apps, single processes and services.
 5. **More screens:** each one has a strip with its own windows and the time.

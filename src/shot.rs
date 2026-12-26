@@ -1,4 +1,4 @@
-//! Pictures of the screen (Win+Shift+S or Print). The screen stands still, and you drag an area, click a window, or take everything.
+//! Pictures and films of the screen (Win+Shift+S or Print). The screen stands still, and you drag an area, click a window, or take everything.
 use crate::{apps, gfx::*, pics::Img, ui::*};
 use std::{path::PathBuf, rc::Rc, sync::mpsc::Receiver};
 use windows::{
@@ -11,7 +11,11 @@ use windows::{
     core::*,
 };
 
-pub const ALL: Act = Act::Do(0, 0);
+const ALL: Act = Act::Do(0, 0);
+const PHOTO: Act = Act::Do(0, 1);
+const VIDEO: Act = Act::Do(0, 2);
+const SOUND: Act = Act::Do(0, 3);
+const MIC: Act = Act::Do(0, 4);
 /// Smaller than this it was a click.
 const CLICK: i32 = 5;
 fn wide(r: &RECT) -> i32 {
@@ -92,9 +96,21 @@ pub struct Shot {
     from: Option<(i32, i32)>,
     hover: Option<Act>,
     pub dirty: bool,
+    /// One film at a time.
+    can: bool,
+    /// You want a film, and what it hears.
+    pub video: bool,
+    pub sound: bool,
+    pub mic: bool,
 }
 impl Shot {
-    pub fn new(g: &Rc<Gfx>, screens: &[(RECT, u32)], at: (i32, i32)) -> Result<Shot> {
+    pub fn new(
+        g: &Rc<Gfx>,
+        screens: &[(RECT, u32)],
+        at: (i32, i32),
+        can: bool,
+        (sound, mic): (bool, bool),
+    ) -> Result<Shot> {
         let wins = apps::windows()
             .into_iter()
             .filter(|h| !unsafe { IsIconic(*h) }.as_bool())
@@ -127,6 +143,10 @@ impl Shot {
             from: None,
             hover: None,
             dirty: true,
+            can,
+            video: false,
+            sound,
+            mic,
         };
         s.on = s
             .all
@@ -169,10 +189,31 @@ impl Shot {
     pub fn up(&mut self, h: isize, x: f32, y: f32) -> Option<RECT> {
         self.go(h, x, y);
         let r = self.area();
-        let button = self.from.take().is_none() && hit(h, x, y).is_some_and(|i| i.act == ALL);
-        if button { Some(self.whole()) } else { r }
+        if self.from.take().is_none()
+            && let Some(i) = hit(h, x, y)
+        {
+            return self.act(&i.act);
+        }
+        r
     }
-    fn whole(&self) -> RECT {
+    /// A button. "Everything" gives the whole screen.
+    pub fn act(&mut self, a: &Act) -> Option<RECT> {
+        match *a {
+            ALL => return Some(self.whole()),
+            PHOTO => self.video = false,
+            VIDEO => self.video = self.can,
+            SOUND => self.sound = !self.sound,
+            MIC => self.mic = !self.mic,
+            _ => {}
+        }
+        self.dirty = true;
+        None
+    }
+    /// Tab.
+    pub fn other(&mut self) {
+        self.act(if self.video { &PHOTO } else { &VIDEO });
+    }
+    pub fn whole(&self) -> RECT {
         self.all[self.on].r
     }
     /// The area you drag, or the window under the mouse. None: only the stars.
@@ -201,10 +242,9 @@ impl Shot {
             .find(|r| unsafe { PtInRect(*r, p) }.as_bool())?;
         Some(cut(w, &self.whole()))
     }
-    pub fn picture(&self, r: Option<RECT>) -> Img {
+    pub fn picture(&self, r: &RECT) -> Img {
         let s = &self.all[self.on];
-        let r = cut(&r.unwrap_or(s.r), &s.r);
-        crop(&s.px, &s.r, &r)
+        crop(&s.px, &s.r, &cut(r, &s.r))
     }
     pub fn draw(&mut self, flow: &mut Flow) -> Result<()> {
         if !std::mem::take(&mut self.dirty) {
@@ -264,11 +304,53 @@ impl Shot {
                 };
                 let t = "Drag an area, or click a window. Esc stops.";
                 let tw = g.width(t, 13.5, 400);
-                let c = Rect::new(((w - tw - 146.0) / 2.0).round(), 24.0, tw + 146.0, 50.0);
+                // Two switches with their names, and the two ways.
+                let more = if self.video { 292.0 } else { 0.0 };
+                let ways = if self.can { 146.0 } else { 0.0 };
+                let all = ways + tw + more + 146.0;
+                let c = Rect::new(((w - all) / 2.0).round(), 24.0, all, 50.0);
                 g.panel(c, 16.0, 0.0);
+                if self.can {
+                    let both = Rect::new(c.x + 8.0, c.y + 8.0, 138.0, 34.0);
+                    g.pill(both, 11.0, (WHITE, 0.06));
+                    for (i, (act, name)) in
+                        [(PHOTO, "Photo"), (VIDEO, "Video")].into_iter().enumerate()
+                    {
+                        let on = self.video == (act == VIDEO);
+                        let r = Rect::new(both.x + 3.0 + 66.0 * i as f32, both.y + 3.0, 66.0, 28.0);
+                        let l = p.item(act, r, name, Kind::Switch(on));
+                        g.pill(r, 9.0, (WHITE, if on { 0.16 } else { 0.06 * l }));
+                        let ink = if on { WHITE } else { mix(SOFT, WHITE, l) };
+                        g.text(
+                            name,
+                            r,
+                            13.5,
+                            if on { 500 } else { 400 },
+                            Align::Center,
+                            (ink, 1.0),
+                        )
+                    }
+                }
+                if self.video {
+                    let x = c.x + ways + tw + 34.0;
+                    for (act, name, on, x, wide) in [
+                        (SOUND, "Laptop sound", self.sound, x, 94.0),
+                        (MIC, "Microphone", self.mic, x + 160.0, 84.0),
+                    ] {
+                        g.text(
+                            name,
+                            Rect::new(x, c.y, wide, 50.0),
+                            13.5,
+                            400,
+                            Align::Left,
+                            (INK, 1.0),
+                        );
+                        p.switch(act, x + wide, c.y + 12.0, name, on, GREEN)
+                    }
+                }
                 g.text(
                     t,
-                    Rect::new(c.x + 20.0, c.y, tw + 10.0, 50.0),
+                    Rect::new(c.x + ways + 20.0, c.y, tw + 10.0, 50.0),
                     13.5,
                     400,
                     Align::Left,
@@ -323,17 +405,31 @@ fn crop(px: &[u8], all: &RECT, r: &RECT) -> Img {
         px: out,
     }
 }
-fn folder() -> Option<PathBuf> {
+/// One of your own folders, made when it is not there.
+pub fn folder(id: &GUID) -> Option<PathBuf> {
     // My tests must not leave pictures in your folder.
     if let Some(p) = std::env::var_os("QUANTA_MINE") {
         return Some(p.into());
     }
     unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None).ok()?;
+        let p = SHGetKnownFolderPath(id, KF_FLAG_CREATE, None).ok()?;
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0.cast()));
         s.map(PathBuf::from)
     }
+}
+/// A name that is still free in this folder.
+pub fn free(d: &std::path::Path, name: &str, end: &str) -> Option<PathBuf> {
+    std::fs::create_dir_all(d).ok()?;
+    (1..100)
+        .map(|n| {
+            d.join(if n == 1 {
+                format!("{name}.{end}")
+            } else {
+                format!("{name} ({n}).{end}")
+            })
+        })
+        .find(|f| !f.exists())
 }
 /// Into the clipboard and into your Screenshots folder. Gives the file, and whether the clipboard took it.
 pub fn save(i: Img, name: String, tell: isize, message: u32) -> Receiver<(Option<PathBuf>, bool)> {
@@ -343,17 +439,8 @@ pub fn save(i: Img, name: String, tell: isize, message: u32) -> Receiver<(Option
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let r = match crate::pics::png(&i) {
             Ok(b) => {
-                let file = folder().and_then(|d| {
-                    std::fs::create_dir_all(&d).ok()?;
-                    let f = (1..100)
-                        .map(|n| {
-                            d.join(if n == 1 {
-                                format!("{name}.png")
-                            } else {
-                                format!("{name} ({n}).png")
-                            })
-                        })
-                        .find(|f| !f.exists())?;
+                let file = folder(&FOLDERID_Screenshots).and_then(|d| {
+                    let f = free(&d, &name, "png")?;
                     std::fs::write(&f, &b).ok()?;
                     Some(f)
                 });

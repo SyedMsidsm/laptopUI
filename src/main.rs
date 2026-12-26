@@ -31,6 +31,7 @@ mod pointer;
 mod prompt;
 mod quick;
 mod recent;
+mod record;
 mod ring;
 mod run;
 mod safety;
@@ -85,6 +86,8 @@ fn main() {
         }
         // The helper that converts files. It ends when the desktop stops talking to it.
         (Some("convert"), _) => convert::helper(),
+        // The helper that films the screen. When the desktop ends it saves the film first.
+        (Some("record"), _) => record::helper(&args[1..]),
         _ => safety::guard(),
     }
 }

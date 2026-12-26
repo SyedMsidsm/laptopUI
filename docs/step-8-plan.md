@@ -235,6 +235,29 @@ All three rounds are built. The numbers are in [quanta-design.md](quanta-design.
 3. The sign for the microphone asks the sound system who records. Windows' own log misses many programs.
 4. Single processes have a page of their own, with search, instead of an arrow on each app.
 
+**Tested later, on 26 December 2026, on the running Quanta**
+
+1. Real key presses: the Windows key alone, with X, R, full stop, semicolon, V, A, N, P, Tab, Z and Shift+S, then Print Screen, Ctrl+Shift+Esc and Alt+Tab. Each one opened the right thing, and Esc closed it.
+2. Win+3 brings File Explorer to the front, and pressed again it goes to its next window. The other numbers use the same code.
+3. A program that wants you: the strip comes out, and its logo blinks three times and stays lit.
+4. End task from the menu of a logo asks first, then ends only that program.
+
+**Fixed after the first try**
+
+1. Windows' own brightness sign came next to Quanta's. It now goes the moment it opens. Over a film or a game it stays, because Quanta's sign does not come there.
+2. Start shows your name and picture from Windows instead of "Your account".
+3. Search knows the Recycle Bin, This PC, about 60 more pages of Windows' settings, and Windows' own list of small jobs, like "Uninstall a program". They come before your files.
+
+**Added after the first try: films of the screen**
+
+1. The bar of the screenshot (Win+Shift+S or Print) has "Photo" and "Video". For both you drag an area, click a window, or take everything. A window is filmed where it stands. It is not followed.
+2. Two switches: laptop sound (on at first) and microphone (off at first). Quanta remembers them.
+3. A small bar shows the time, Pause and Stop. You can move it, and it is not in the film.
+4. The film is an MP4 in your Videos folder: 30 pictures a second, H.264, written by the graphics chip.
+5. A helper program of its own records. When Quanta ends in the middle, the film is still saved. When the laptop loses power in the middle, it is not.
+6. With Bluetooth headphones Windows says when you *hear* a sound, a quarter of a second late. The film takes that away: sound and picture were 7 thousandths of a second apart.
+7. While you record, the helper needs about 50 MB of its own.
+
 **Not tested**
 
 1. A real notification: they are all switched off in Windows on this laptop.

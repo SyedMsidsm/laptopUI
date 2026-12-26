@@ -14,7 +14,7 @@ A calm, light space desktop for Windows 11: moving stars, a small watch, and one
 - **Time:** the month, notifications, do not disturb and focus time.
 - **Folders and files:** groups for what lies on the desktop, and any folder or drive. Rename, copy, move and delete, with Undo.
 - **Quick settings:** sound for each app, microphone, Wi-Fi, Bluetooth, hotspot, battery saver, night light, second screen.
-- **Tools:** clipboard history, teleprompter that follows your voice, task manager with 30 days of history, file converter (pictures, PDF, Office, video, sound), mouse pointers, screenshots, emoji, Run box.
+- **Tools:** clipboard history, teleprompter that follows your voice, task manager with 30 days of history, file converter (pictures, PDF, Office, video, sound), mouse pointers, screenshots, screen recording, emoji, Run box.
 
 ## Build it
 

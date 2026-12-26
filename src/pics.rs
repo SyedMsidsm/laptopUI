@@ -272,7 +272,7 @@ fn windows(
         Ok(out)
     }
 }
-fn blue_first(px: &[u8], n: usize) -> Vec<u8> {
+pub fn blue_first(px: &[u8], n: usize) -> Vec<u8> {
     let mut v = px.to_vec();
     v.chunks_exact_mut(n).for_each(|p| p.swap(0, 2));
     v

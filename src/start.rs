@@ -9,7 +9,7 @@ use crate::{
     ui::*,
 };
 use std::{sync::mpsc::Receiver, time::Instant};
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::{Graphics::Direct2D::ID2D1Bitmap, UI::Input::KeyboardAndMouse::*};
 
 pub const WIDE: f32 = 600.0;
 /// Quanta's own things, that stand among your apps.
@@ -188,6 +188,8 @@ pub struct Start {
     recent: Vec<(String, String)>,
     asked: Option<Receiver<Vec<(String, String)>>>,
     sum: Option<String>,
+    /// Your name in Windows and your picture there, read when they are first drawn.
+    me: Option<(String, Option<ID2D1Bitmap>)>,
     /// The new list of pinned apps, for desk.rs to keep.
     pub pins: Option<Vec<String>>,
 }
@@ -224,6 +226,7 @@ impl Start {
             recent: vec![],
             asked,
             sum: None,
+            me: None,
             pins: None,
             text: Text::empty(200),
             sel: None,
@@ -306,6 +309,11 @@ impl Start {
             self.hits[TEXT as usize] = v
         }
     }
+    fn whole_setting(&self) -> bool {
+        let q = find::fold(self.text.s.trim());
+        (self.hits[SET as usize].first())
+            .is_some_and(|h| find::whole_word(&find::fold(&h.name), &q))
+    }
     fn best(&self) -> Option<(u8, usize)> {
         (0..5u8)
             .filter_map(|k| Some((k, self.hits[k as usize].first()?.score)))
@@ -314,8 +322,10 @@ impl Start {
                 _ => Some(b),
             })
             // Enter must not run a script file that happens to be called what you typed, while an app fits too.
+            // The same for a part of Windows, when you typed a whole word of its name.
             .map(|x| match x.0 {
                 FILE | SYS | TEXT if !self.hits[APP as usize].is_empty() => (APP, 0),
+                FILE | SYS | TEXT if self.whole_setting() => (SET, 0),
                 k => (k, 0),
             })
     }
@@ -485,7 +495,7 @@ impl Start {
             return v;
         };
         v.push(Row::Hit(best.0, best.1, 76.0));
-        for k in 0..5u8 {
+        for k in [APP, SET, FILE, TEXT, SYS] {
             let from = (best.0 == k) as usize;
             let n = self.hits[k as usize].len() - from;
             if n == 0 {
@@ -969,30 +979,44 @@ impl Start {
         let y = r.y + r.h - FOOT;
         g.fill(Rect::new(r.x + 1.0, y, r.w - 2.0, 1.0), (WHITE, 0.08));
         let menu_of = |a: &Act| self.menu.as_ref().is_some_and(|m| m.of == *a) as u8 as f32;
-        let b = Rect::new(
-            r.x + 12.0,
-            y + 9.0,
-            78.0 + g.width("Your account", 13.5, 400),
-            40.0,
-        );
+        let (name, face) = self.me.get_or_insert_with(|| {
+            let (name, file) = crate::sys::me();
+            let face = file.and_then(|f| crate::pics::load(&f).ok()).and_then(|i| {
+                let i = i.fit(96);
+                g.bitmap(&crate::pics::blue_first(&i.px, 4), i.w, i.h)
+            });
+            (name, face)
+        });
+        let wide = g.width(name, 13.5, 400).min(r.w - 160.0);
+        let b = Rect::new(r.x + 12.0, y + 9.0, 78.0 + wide, 40.0);
         let l = p
-            .item(Act::Account, b, "Your account", Kind::Button)
+            .item(
+                Act::Account,
+                b,
+                &format!("Your account, {name}"),
+                Kind::Button,
+            )
             .max(menu_of(&Act::Account));
         p.light(b, 12.0, l);
         let c = (mix(SOFT, WHITE, l), 1.0);
-        g.dot(b.x + 30.0, b.y + 20.0, 13.0, (WHITE, 0.1));
-        g.icon(
-            "M10 3.6a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4zM4.3 16.6a5.8 5.8 0 0 1 11.4 0",
-            b.x + 30.0,
-            b.y + 20.0,
-            17.0,
-            1.6,
-            c,
-            false,
-        );
+        if let Some(face) = face {
+            let r = Rect::new(b.x + 17.0, b.y + 7.0, 26.0, 26.0);
+            g.cover(face, r, r, 13.0)
+        } else {
+            g.dot(b.x + 30.0, b.y + 20.0, 13.0, (WHITE, 0.1));
+            g.icon(
+                "M10 3.6a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4zM4.3 16.6a5.8 5.8 0 0 1 11.4 0",
+                b.x + 30.0,
+                b.y + 20.0,
+                17.0,
+                1.6,
+                c,
+                false,
+            )
+        }
         g.text(
-            "Your account",
-            Rect::new(b.x + 62.0, b.y, b.w, 40.0),
+            name,
+            Rect::new(b.x + 62.0, b.y, wide + 4.0, 40.0),
             13.5,
             400,
             Align::Left,
@@ -1492,7 +1516,7 @@ impl Start {
                             format!("{} in {}", what(&hit.name, hit.folder), folder(&hit.sub))
                         }
                         FILE => folder(&hit.sub),
-                        SET if best => "Windows setting".into(),
+                        SET if best && hit.id.starts_with("ms-") => "Windows setting".into(),
                         _ => hit.sub.clone(),
                     };
                     let say = if sub.is_empty() {
@@ -1514,7 +1538,7 @@ impl Start {
                     let side = if best { 40.0 } else { 24.0 };
                     let pic =
                         Rect::new(r.x + 30.0 - side / 2.0, r.y + (h - side) / 2.0, side, side);
-                    let from = if k == SET {
+                    let from = if k == SET && !hit.id.starts_with("shell:") {
                         kit.apps
                             .iter()
                             .find(|a| a.id.contains("immersivecontrolpanel"))
@@ -1684,6 +1708,20 @@ mod tests {
         assert_eq!(s.best(), Some((APP, 0)));
         s.hits[APP as usize].clear();
         assert_eq!(s.best(), Some((FILE, 0)));
+        // So does a page of Windows with that whole word in its name, but not with half of it.
+        for (words, first) in [("uninstall", SET), ("unins", FILE)] {
+            let mut s = Start::new(0, None);
+            s.text.put(words);
+            s.typed(&[]);
+            s.hits[SET as usize] = vec![Hit {
+                kind: SET,
+                name: "Uninstall a program".into(),
+                score: 90,
+                ..Default::default()
+            }];
+            s.hits[FILE as usize] = vec![file("uninstall.md", 100)];
+            assert_eq!(s.best(), Some((first, 0)));
+        }
         s.typed(&apps);
         s.hits[FILE as usize].clear();
         // An answer to older words is thrown away.

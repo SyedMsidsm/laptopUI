@@ -864,7 +864,7 @@ pub fn next_language(front: HWND) {
     };
 }
 /// Tells `window` with `message` when the screen gets brighter or darker, for example by its keys.
-/// Windows has a sign of its own for that. It goes, and Quanta shows one beside the strip.
+/// Quanta shows its sign beside the strip then. Windows' own one goes as soon as it opens, see desk.rs.
 pub fn watch_light(window: HWND, message: u32) {
     let h = window.0 as isize;
     thread::spawn(move || unsafe {
@@ -882,7 +882,6 @@ pub fn watch_light(window: HWND, message: u32) {
                 e.Next(-1, &mut o, &mut n).ok()?;
                 let Some(o) = o[0].take() else { continue };
                 let v = u32::try_from(&Light::value(&o, w!("Brightness"))?)?;
-                crate::apps::hide_sign();
                 let what = WPARAM(crate::keys::BRIGHT + v.min(100) as usize);
                 PostMessageW(Some(HWND(h as *mut _)), message, what, LPARAM(0))?
             }
@@ -893,6 +892,54 @@ pub fn watch_light(window: HWND, message: u32) {
             thread::sleep(Duration::from_secs(20))
         }
     });
+}
+/// Your name as Windows shows it, and the file with your picture there.
+pub fn me() -> (String, Option<std::path::PathBuf>) {
+    use windows::Win32::{
+        Security::{Authentication::Identity::*, Authorization::*, *},
+        System::{Registry::*, Threading::*, WindowsProgramming::GetUserNameW},
+    };
+    let (mut b, mut n) = ([0u16; 260], 260);
+    // Only a Microsoft or work account has a longer name. A local one shows the name you sign in with.
+    let name = unsafe {
+        let text = Some(PWSTR(b.as_mut_ptr()));
+        if !GetUserNameExW(NameDisplay, text, &mut n) || b[0] == 0 {
+            n = 260;
+            let _ = GetUserNameW(text, &mut n);
+        }
+        wide(&b)
+    };
+    let picture = || -> Result<std::path::PathBuf> {
+        // Room for the id of the account, at a place that fits its numbers.
+        let (mut t, mut u, mut n) = (HANDLE::default(), [0u64; 32], 0);
+        let mut file = [0u16; 260];
+        unsafe {
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t)?;
+            let r = GetTokenInformation(t, TokenUser, Some(u.as_mut_ptr().cast()), 256, &mut n);
+            let _ = CloseHandle(t);
+            r?;
+            let mut id = PWSTR::null();
+            ConvertSidToStringSidW((*u.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut id)?;
+            let key = format!(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}",
+                id.to_string().unwrap_or_default()
+            );
+            LocalFree(Some(HLOCAL(id.0.cast())));
+            let mut size = 520;
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                &HSTRING::from(key),
+                w!("Image96"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(file.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+            .ok()?
+        }
+        Ok(wide(&file).into())
+    };
+    (name, picture().ok())
 }
 pub enum Power {
     Lock,

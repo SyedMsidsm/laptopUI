@@ -619,10 +619,9 @@ pub fn thumbnail(file: &str) -> Option<(Vec<u8>, u32, u32)> {
         Some((px, w, h))
     }
 }
-/// Everything Windows lists as an app: id, name, and the program itself when there is one.
-pub fn folder_of_apps() -> Vec<(String, String, String)> {
-    let all = || unsafe {
-        let f: IShellItem = SHCreateItemFromParsingName(w!("shell:AppsFolder"), None)?;
+fn inside(place: PCWSTR) -> Result<Vec<IShellItem>> {
+    unsafe {
+        let f: IShellItem = SHCreateItemFromParsingName(place, None)?;
         let e: IEnumShellItems = f.BindToHandler(None, &BHID_EnumItems)?;
         let mut v = vec![];
         loop {
@@ -631,6 +630,44 @@ pub fn folder_of_apps() -> Vec<(String, String, String)> {
                 break;
             }
             let [Some(i)] = one else { break };
+            v.push(i)
+        }
+        Ok(v)
+    }
+}
+/// Windows' own list of small jobs, like "Uninstall a program".
+const JOBS: PCWSTR = w!("shell:::{ED7BA470-8E54-465E-825C-99712043E01C}");
+/// Stands before the name of such a job. Windows does not read their addresses back, so they are found by name.
+pub const JOB: &str = "job:";
+fn job_name(i: &IShellItem) -> String {
+    unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY).map(taken).unwrap_or_default() }
+}
+pub fn jobs() -> Vec<String> {
+    inside(JOBS).unwrap_or_default().iter().map(job_name).collect()
+}
+fn do_job(name: &str) -> Result<()> {
+    let all = inside(JOBS)?;
+    let Some(i) = all.iter().find(|i| job_name(i) == name) else {
+        return Ok(());
+    };
+    unsafe {
+        let id = SHGetIDListFromObject(i)?;
+        let r = ShellExecuteExW(&mut SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_INVOKEIDLIST,
+            lpIDList: id.cast(),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        });
+        CoTaskMemFree(Some(id.cast()));
+        r
+    }
+}
+/// Everything Windows lists as an app: id, name, and the program itself when there is one.
+pub fn folder_of_apps() -> Vec<(String, String, String)> {
+    let all = || unsafe {
+        let mut v = vec![];
+        for i in inside(w!("shell:AppsFolder"))? {
             let text = |k| i.GetDisplayName(k).map(taken).unwrap_or_default();
             let target = i
                 .cast::<IShellItem2>()
@@ -786,25 +823,18 @@ pub fn close(h: HWND) {
         }
     }
 }
+/// The windows Windows draws its own signs in, but also bigger things.
+pub const SIGN: &str = "XamlExplorerHostIslandWindow";
 /// Windows' own sign for volume and brightness: a small window in the lower middle of the screen. It hides until the next key.
-pub fn hide_sign() {
-    for _ in 0..12 {
-        let mut last = None;
-        while let Ok(h) =
-            unsafe { FindWindowExW(None, last, w!("XamlExplorerHostIslandWindow"), None) }
-        {
-            let mut r = RECT::default();
-            unsafe {
-                let _ = GetWindowRect(h, &mut r);
-                let small = r.right - r.left < 700 && r.bottom - r.top < 240;
-                if small && IsWindowVisible(h).as_bool() {
-                    let _ = ShowWindowAsync(h, SW_HIDE);
-                    return;
-                }
-            }
-            last = Some(h)
+/// Over a film or a game it stays, because Quanta's sign does not come there.
+pub fn hide_sign(h: HWND) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(h, &mut r);
+        let small = r.right - r.left < 700 && r.bottom - r.top < 240;
+        if small && !crate::keys::FULL.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = ShowWindowAsync(h, SW_HIDE);
         }
-        std::thread::sleep(std::time::Duration::from_millis(12))
     }
 }
 /// Ends a program, but never one that Windows itself needs.
@@ -903,6 +933,14 @@ pub fn type_in(t: &str) {
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
 }
 pub fn open(what: &std::path::Path) {
+    if let Some(name) = what.to_str().and_then(|w| w.strip_prefix(JOB)) {
+        let name = name.to_string();
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let _ = do_job(&name);
+        });
+        return;
+    }
     match what.to_string_lossy().split(PART).collect::<Vec<_>>()[..] {
         [file, args, ..] => run(file, args, ""),
         _ => start(what, w!("open")),

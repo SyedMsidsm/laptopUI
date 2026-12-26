@@ -48,6 +48,7 @@ pub struct More {
     /// Until when you can say that you see the changed screens.
     screens: Option<Instant>,
     shot: Option<crate::shot::Shot>,
+    film: Option<crate::record::Film>,
     /// The picture is on its way to the disk.
     pub shooting: Option<std::sync::mpsc::Receiver<(Option<PathBuf>, bool)>>,
     pub job: Option<crate::files::Job>,
@@ -176,6 +177,7 @@ impl Desk {
         [
             (soon || m.shot.as_ref().is_some_and(|s| s.dirty))
                 .then(|| Instant::now() + Duration::from_millis(8)),
+            m.film.as_ref().and_then(|f| f.wake()),
             m.screens,
             m.words
                 .is_some()
@@ -255,6 +257,9 @@ impl Desk {
         if let Some(s) = &mut self.more.shot {
             s.draw(&mut self.light)?
         }
+        if let Some(f) = &mut self.more.film {
+            f.draw(&mut self.light)?
+        }
         let peek = matches!(
             &self.panel,
             Some(Panel {
@@ -272,6 +277,9 @@ impl Desk {
     /// Gives the event back when it was meant for something else.
     pub fn on_more(&mut self, e: Ev) -> Result<Option<Ev>> {
         let Some(e) = self.on_shot(e)? else {
+            return Ok(None);
+        };
+        let Some(e) = self.on_film(e) else {
             return Ok(None);
         };
         let Some(e) = self.on_cards(e)? else {
@@ -491,7 +499,13 @@ impl Desk {
     fn on_shot(&mut self, e: Ev) -> Result<Option<Ev>> {
         let Some(s) = &mut self.more.shot else {
             if matches!(e, Ev::Hot(SHOT)) {
-                let s = crate::shot::Shot::new(&self.g, &self.monitors, mouse())?;
+                let s = crate::shot::Shot::new(
+                    &self.g,
+                    &self.monitors,
+                    mouse(),
+                    self.more.film.is_none(),
+                    (self.set.sound, self.set.mic),
+                )?;
                 let h = s.window();
                 self.more.shot = Some(s);
                 keys::PANEL.store(true, SeqCst);
@@ -513,11 +527,18 @@ impl Desk {
             }
             Ev::Up(h, _, _, true) if s.mine(h) => None,
             Ev::Up(h, x, y, _) if s.mine(h) => match s.up(h, x, y) {
-                Some(r) => Some(s.picture(Some(r))),
                 None => return Ok(None),
+                r => r,
             },
-            Ev::Hot(SHOT) | Ev::Key(VK_RETURN, _) => Some(s.picture(None)),
-            Ev::Use(_) => Some(s.picture(None)),
+            Ev::Hot(SHOT) | Ev::Key(VK_RETURN, _) => Some(s.whole()),
+            Ev::Use(a) => match s.act(&a) {
+                None => return Ok(None),
+                r => r,
+            },
+            Ev::Key(VK_TAB, _) => {
+                s.other();
+                return Ok(None);
+            }
             Ev::Escape | Ev::Start => None,
             Ev::Shut(h) if s.mine(h) => None,
             // Another window came in front.
@@ -531,15 +552,25 @@ impl Desk {
             Ev::Key(..) | Ev::Char(_) => return Ok(None),
             _ => return Ok(Some(e)),
         };
+        let done = done.map(|r| (r, (!s.video).then(|| s.picture(&r))));
+        let hears = (s.sound, s.mic);
         self.more.shot = None;
+        if hears != (self.set.sound, self.set.mic) {
+            (self.set.sound, self.set.mic) = hears;
+            self.set.save();
+        }
         keys::PANEL.store(self.has_panel() || self.has_more(), SeqCst);
         self.give_back_mine();
-        if let Some(i) = done {
+        if let Some((r, i)) = done {
             let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
             let n = format!(
-                "Screenshot {}-{:02}-{:02} {:02}.{:02}.{:02}",
+                "{} {}-{:02}-{:02} {:02}.{:02}.{:02}",
+                if i.is_some() { "Screenshot" } else { "Recording" },
                 t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
             );
+            let Some(i) = i else {
+                return self.film(&r, &n).map(|_| None);
+            };
             self.more.shooting = Some(crate::shot::save(
                 i,
                 n,
@@ -548,6 +579,85 @@ impl Desk {
             ))
         }
         Ok(None)
+    }
+    /// Records this part of the screen.
+    fn film(&mut self, r: &RECT, name: &str) -> Result<()> {
+        use crate::{record::Film, shot};
+        let at = POINT {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        };
+        let on = self.monitors.iter();
+        let on = on
+            .copied()
+            .find(|m| unsafe { PtInRect(&m.0, at) }.as_bool())
+            .unwrap_or(self.monitors[0]);
+        let hears = (self.set.sound, self.set.mic);
+        let tell = self.strip.hwnd.0 as isize;
+        self.more.film = shot::folder(&windows::Win32::UI::Shell::FOLDERID_Videos)
+            .and_then(|d| shot::free(&d, name, "mp4"))
+            .and_then(|f| Film::start(&self.g, r, &on, hears, f, tell, ui::NEWS).ok());
+        if self.more.film.is_none() {
+            return self.film_card("bad", PathBuf::new());
+        }
+        Ok(())
+    }
+    pub fn film_card(&mut self, how: &str, file: PathBuf) -> Result<()> {
+        let (title, text) = match how {
+            "done" => (
+                "Recording saved",
+                "It is in your Videos folder. Click to open it.",
+            ),
+            "cut" => (
+                "Recording stopped early",
+                "Your screen changed or the disk is full. Click to open what is there.",
+            ),
+            "deaf" => (
+                "No microphone",
+                "It did not open. The recording goes on without your voice.",
+            ),
+            _ => ("No recording", "Windows could not record this. Try it again."),
+        };
+        let key = if ["done", "cut"].contains(&how) {
+            file.to_string_lossy().into_owned()
+        } else {
+            String::new()
+        };
+        self.own_card("Recording", title.into(), text.into(), key)
+    }
+    pub fn film_news(&mut self) -> Result<()> {
+        while let Some(f) = &mut self.more.film {
+            let Ok(t) = f.news.try_recv() else { break };
+            if t == "on" {
+                f.on();
+                continue;
+            }
+            let file = f.file.clone();
+            if t != "deaf" {
+                self.more.film = None
+            }
+            self.film_card(&t, file)?
+        }
+        Ok(())
+    }
+    fn on_film(&mut self, e: Ev) -> Option<Ev> {
+        let Some(f) = &mut self.more.film else {
+            return Some(e);
+        };
+        let (id, to) = (f.window(), mouse());
+        match e {
+            Ev::Move(h, x, y) if h == id => {
+                self.at = h;
+                self.hover = None;
+                f.mouse(x, y, to)
+            }
+            Ev::Leave(h) if h == id => f.leave(),
+            Ev::Down(h, x, y) if h == id => f.press(x, y, to),
+            Ev::Up(h, x, y, false) if h == id => f.let_go(x, y, to),
+            Ev::Use(a) if crate::record::Film::knows(&a) => f.act(&a),
+            e => return Some(e),
+        }
+        None
     }
     /// After a start too: changed screens can start Quanta again.
     pub fn ask_screens(&mut self) -> Result<()> {

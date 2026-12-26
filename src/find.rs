@@ -22,7 +22,7 @@ pub const HEADS: [&str; 5] = [
     "Apps",
     "Your files",
     "Inside documents",
-    "Windows settings",
+    "Windows",
     "Rest of the laptop",
 ];
 /// How many of each kind show at first.
@@ -33,7 +33,7 @@ pub const MOST: usize = 200;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hit {
     pub kind: u8,
-    /// The app, the full path, or the settings page.
+    /// The app, the full path, the settings page, or one of Windows' own jobs.
     pub id: String,
     pub name: String,
     pub sub: String,
@@ -93,6 +93,13 @@ fn gap(b: u8) -> bool {
 fn starts_word(low: &str, w: &str) -> bool {
     low.match_indices(w)
         .any(|(i, _)| i == 0 || gap(low.as_bytes()[i - 1]))
+}
+/// The whole of `w` is there as words of its own.
+pub fn whole_word(low: &str, w: &str) -> bool {
+    let b = low.as_bytes();
+    !w.is_empty()
+        && (low.match_indices(w))
+            .any(|(i, _)| (i == 0 || gap(b[i - 1])) && b.get(i + w.len()).is_none_or(|c| gap(*c)))
 }
 /// How well a folded name fits. 0: not at all.
 pub fn score(low: &str, q: &Query) -> i32 {
@@ -202,7 +209,7 @@ pub fn order(v: &mut [Hit]) {
     })
 }
 
-/// Windows' own settings pages: name, where it is, other words for it, address.
+/// Windows' own settings pages and places: name, where it is, other words for it, address.
 pub const SETTINGS: &[(&str, &str, &str, &str)] = &[
     (
         "Display",
@@ -280,7 +287,12 @@ pub const SETTINGS: &[(&str, &str, &str, &str)] = &[
     ("Themes", "Personalisation", "", "themes"),
     ("Taskbar", "Personalisation", "", "taskbar"),
     ("Fonts", "Personalisation", "letters", "fonts"),
-    ("Installed apps", "Apps", "uninstall remove", "appsfeatures"),
+    (
+        "Apps & features",
+        "Apps",
+        "installed uninstall remove programs",
+        "appsfeatures",
+    ),
     ("Default apps", "Apps", "open with browser", "defaultapps"),
     ("Startup", "Apps", "autostart", "startupapps"),
     ("Your info", "Accounts", "picture name", "yourinfo"),
@@ -355,6 +367,282 @@ pub const SETTINGS: &[(&str, &str, &str, &str)] = &[
         "cortana-windowssearch",
     ),
     ("Windows Update", "", "updates", "windowsupdate"),
+    // Places
+    (
+        "Recycle Bin",
+        "On this laptop",
+        "bin trash deleted",
+        "shell:RecycleBinFolder",
+    ),
+    (
+        "This PC",
+        "On this laptop",
+        "my computer drives disks",
+        "shell:MyComputerFolder",
+    ),
+    (
+        "Network",
+        "On this laptop",
+        "other computers",
+        "shell:NetworkPlacesFolder",
+    ),
+    // More pages
+    (
+        "Advanced display",
+        "System",
+        "refresh rate hertz hz",
+        "display-advanced",
+    ),
+    (
+        "Graphics",
+        "System",
+        "gpu graphics card games",
+        "display-advancedgraphics",
+    ),
+    ("Volume mixer", "System", "sound of each app", "apps-volume"),
+    (
+        "Projecting to this PC",
+        "System",
+        "cast wireless screen",
+        "project",
+    ),
+    ("Nearby sharing", "System", "send files", "crossdevice"),
+    (
+        "Optional features",
+        "System",
+        "add windows parts",
+        "optionalfeatures",
+    ),
+    ("For developers", "System", "developer mode", "developers"),
+    ("Cameras", "Bluetooth & devices", "webcam", "camera"),
+    ("Pen & Windows Ink", "Bluetooth & devices", "stylus", "pen"),
+    (
+        "Mobile devices",
+        "Bluetooth & devices",
+        "phone android",
+        "mobile-devices",
+    ),
+    ("USB", "Bluetooth & devices", "", "usb"),
+    ("Data usage", "Network & internet", "limit", "datausage"),
+    ("Dial-up", "Network & internet", "", "network-dialup"),
+    (
+        "Network status",
+        "Network & internet",
+        "internet connection",
+        "network-status",
+    ),
+    (
+        "Advanced network settings",
+        "Network & internet",
+        "adapter reset",
+        "network-advancedsettings",
+    ),
+    (
+        "Known Wi-Fi networks",
+        "Network & internet",
+        "saved password",
+        "network-wifisettings",
+    ),
+    (
+        "Start",
+        "Personalisation",
+        "start menu",
+        "personalization-start",
+    ),
+    (
+        "Text input",
+        "Personalisation",
+        "touch keyboard emoji",
+        "personalization-textinput",
+    ),
+    (
+        "Dynamic lighting",
+        "Personalisation",
+        "lights rgb keyboard",
+        "personalization-lighting",
+    ),
+    ("Device usage", "Personalisation", "", "deviceusage"),
+    ("Offline maps", "Apps", "", "maps"),
+    ("Apps for websites", "Apps", "links", "appsforwebsites"),
+    ("Video playback", "Apps", "hdr film", "videoplayback"),
+    ("Email & accounts", "Accounts", "mail", "emailandaccounts"),
+    ("Family", "Accounts", "children", "family-group"),
+    ("Other users", "Accounts", "add person", "otherusers"),
+    ("Windows Backup", "Accounts", "sync onedrive", "backup"),
+    ("Access work or school", "Accounts", "office", "workplace"),
+    ("Passkeys", "Accounts", "", "savedpasskeys"),
+    ("Game Bar", "Gaming", "xbox controller", "gaming-gamebar"),
+    (
+        "Captures",
+        "Gaming",
+        "record screen recording clip",
+        "gaming-gamedvr",
+    ),
+    (
+        "Mouse pointer and touch",
+        "Accessibility",
+        "cursor size colour",
+        "easeofaccess-mousepointer",
+    ),
+    ("Text cursor", "Accessibility", "", "easeofaccess-cursor"),
+    (
+        "Colour filters",
+        "Accessibility",
+        "color blind",
+        "easeofaccess-colorfilter",
+    ),
+    (
+        "Contrast themes",
+        "Accessibility",
+        "high contrast",
+        "easeofaccess-highcontrast",
+    ),
+    (
+        "Audio",
+        "Accessibility",
+        "mono sound flash",
+        "easeofaccess-audio",
+    ),
+    (
+        "Speech and voice typing",
+        "Accessibility",
+        "voice access dictate",
+        "easeofaccess-speechrecognition",
+    ),
+    (
+        "Accessibility keyboard",
+        "Accessibility",
+        "sticky keys on-screen",
+        "easeofaccess-keyboard",
+    ),
+    ("Mouse keys", "Accessibility", "", "easeofaccess-mouse"),
+    (
+        "Eye control",
+        "Accessibility",
+        "",
+        "easeofaccess-eyecontrol",
+    ),
+    (
+        "Windows Security",
+        "Privacy & security",
+        "antivirus firewall virus defender",
+        "windowsdefender",
+    ),
+    (
+        "Find my device",
+        "Privacy & security",
+        "lost stolen",
+        "findmydevice",
+    ),
+    (
+        "Device encryption",
+        "Privacy & security",
+        "bitlocker",
+        "deviceencryption",
+    ),
+    (
+        "General privacy",
+        "Privacy & security",
+        "adverts ads",
+        "privacy",
+    ),
+    (
+        "Diagnostics & feedback",
+        "Privacy & security",
+        "telemetry",
+        "privacy-feedback",
+    ),
+    (
+        "Activity history",
+        "Privacy & security",
+        "",
+        "privacy-activityhistory",
+    ),
+    (
+        "Voice activation",
+        "Privacy & security",
+        "",
+        "privacy-voiceactivation",
+    ),
+    (
+        "Notification access",
+        "Privacy & security",
+        "",
+        "privacy-notifications",
+    ),
+    (
+        "Contacts access",
+        "Privacy & security",
+        "",
+        "privacy-contacts",
+    ),
+    (
+        "Calendar access",
+        "Privacy & security",
+        "",
+        "privacy-calendar",
+    ),
+    (
+        "Documents access",
+        "Privacy & security",
+        "",
+        "privacy-documents",
+    ),
+    (
+        "Downloads access",
+        "Privacy & security",
+        "",
+        "privacy-downloadsfolder",
+    ),
+    (
+        "Pictures access",
+        "Privacy & security",
+        "photos",
+        "privacy-pictures",
+    ),
+    ("Videos access", "Privacy & security", "", "privacy-videos"),
+    (
+        "File system access",
+        "Privacy & security",
+        "all files",
+        "privacy-broadfilesystemaccess",
+    ),
+    (
+        "Update history",
+        "Windows Update",
+        "uninstall updates",
+        "windowsupdate-history",
+    ),
+    (
+        "Advanced update options",
+        "Windows Update",
+        "",
+        "windowsupdate-options",
+    ),
+    (
+        "Optional updates",
+        "Windows Update",
+        "drivers",
+        "windowsupdate-optionalupdates",
+    ),
+    (
+        "Active hours",
+        "Windows Update",
+        "restart",
+        "windowsupdate-activehours",
+    ),
+    (
+        "Delivery Optimization",
+        "Windows Update",
+        "",
+        "delivery-optimization",
+    ),
+    (
+        "Windows Insider Programme",
+        "Windows Update",
+        "beta preview",
+        "windowsinsider",
+    ),
 ];
 /// What well-known apps are for, so "browser" finds one. The name only has to start like this.
 const ALSO: &[(&str, &str)] = &[
@@ -419,14 +707,21 @@ pub fn also(low: &str) -> &'static str {
         })
         .map_or("", |x| x.1)
 }
+/// Windows' own small jobs with their folded names. They come a moment after the apps.
+pub static JOBS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
 pub fn settings(q: &Query) -> Vec<Hit> {
     let mut v: Vec<Hit> = SETTINGS
         .iter()
         .filter_map(|(name, place, more, page)| {
-            let n = score_known(&fold(name), more, q);
+            // The part of Windows it belongs to finds it too: "apps" gives every page about apps.
+            let n = score_known(&fold(name), &format!("{more} {}", fold(place)), q);
             (n > 0).then(|| Hit {
                 kind: SET,
-                id: format!("ms-settings:{page}"),
+                id: if page.contains(':') {
+                    (*page).into()
+                } else {
+                    format!("ms-settings:{page}")
+                },
                 name: (*name).into(),
                 sub: (*place).into(),
                 score: n + 2,
@@ -434,6 +729,17 @@ pub fn settings(q: &Query) -> Vec<Hit> {
             })
         })
         .collect();
+    v.extend(JOBS.get().into_iter().flatten().filter_map(|(name, low)| {
+        let n = score(low, q);
+        (n > 0).then(|| Hit {
+            kind: SET,
+            id: format!("{}{name}", crate::apps::JOB),
+            name: name.clone(),
+            sub: "Control Panel".into(),
+            score: n,
+            folder: false,
+        })
+    }));
     order(&mut v);
     v
 }
@@ -680,5 +986,17 @@ mod tests {
             settings(&Query::new("wifi"))[0].id,
             "ms-settings:network-wifi"
         );
+        assert_eq!(
+            settings(&Query::new("recycle bin"))[0].id,
+            "shell:RecycleBinFolder"
+        );
+        // The same address twice would be the same row twice.
+        let mut pages: Vec<_> = SETTINGS.iter().map(|s| s.3).collect();
+        pages.sort();
+        assert!(pages.windows(2).all(|p| p[0] != p[1]));
+        // Every page about apps, also those without the word in their name.
+        let all = settings(&Query::new("apps"));
+        assert_eq!(all[0].name, "Apps & features");
+        assert!(all.len() > 5 && all.iter().any(|h| h.name == "Startup"));
     }
 }

@@ -146,7 +146,7 @@ impl Desk {
         self.with_folders(|f, _, _| f.look_into(root.into()));
         Ok(())
     }
-    fn own_card(&mut self, app: &str, title: String, text: String, key: String) -> Result<()> {
+    pub fn own_card(&mut self, app: &str, title: String, text: String, key: String) -> Result<()> {
         self.add_cards(vec![New {
             id: 0,
             app: app.into(),
