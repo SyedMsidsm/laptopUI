@@ -3,6 +3,7 @@ name = "quanta"
 version = "0.1.0"
 edition = "2024"
 description = "A calm, light space desktop for Windows"
+license = "MIT"
 
 [dependencies]
 windows-core = "0.62"

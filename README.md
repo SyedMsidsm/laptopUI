@@ -54,4 +54,4 @@ How it is built, with all measured numbers: [docs/quanta-design.md](docs/quanta-
 
 ## Licence
 
-No licence has been chosen yet, so all rights are reserved for now.
+[MIT](LICENSE). You may use, change and pass on the code, as long as the licence text stays with it.

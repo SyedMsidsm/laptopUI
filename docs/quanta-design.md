@@ -444,7 +444,7 @@ Three switches are off until you want them, because they change Windows itself: 
 
 What is different from the plan, and what is not tested, stands at the end of [step-8-plan.md](step-8-plan.md).
 
-The code is on GitHub: https://github.com/SyedMsidsm/laptopUI. The `design/` folder stays on the laptop, because it shows app icons of other companies. Still open: a licence, a check of the name, and a signature so that Windows trusts it.
+The code is on GitHub: https://github.com/SyedMsidsm/laptopUI. The `design/` folder stays on the laptop, because it shows app icons of other companies. It has the MIT licence. Still open: a check of the name, and a signature so that Windows trusts it.
 
 **Downloads, built on 26 December 2026.** Videos from YouTube, and reels, videos and photos from Instagram.
 

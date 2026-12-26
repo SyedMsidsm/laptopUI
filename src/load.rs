@@ -39,9 +39,12 @@ fn have(list: &str, key: &str, there: impl Fn(&str) -> bool) -> Option<[String; 
         let &[k, a, b, title] = &w[..] else {
             return None;
         };
+        if k != key {
+            return None;
+        }
         let keep = |p: &str| if there(p) { p.into() } else { String::new() };
         let (a, b): (String, String) = (keep(a), keep(b));
-        (k == key && !(a.is_empty() && b.is_empty())).then(|| [a, b, title.into()])
+        (!(a.is_empty() && b.is_empty())).then(|| [a, b, title.into()])
     })
 }
 fn remember(key: &str, a: &str, b: &str, title: &str) {
@@ -160,11 +163,9 @@ impl Load {
         (self.to, self.news) = (Some(to), Some(news));
         Ok(())
     }
-    fn tell(&mut self, t: &str) {
-        if let Some(to) = &mut self.to {
-            // If it is gone, its last word is already on the way.
-            let _ = writeln!(to, "{t}").and_then(|_| to.flush());
-        }
+    /// False: the helper is not there, or not any more.
+    fn tell(&mut self, t: &str) -> bool {
+        (self.to.as_mut()).is_some_and(|to| writeln!(to, "{t}").and_then(|_| to.flush()).is_ok())
     }
     /// True: something changed.
     pub fn hear(&mut self) -> bool {
@@ -215,9 +216,9 @@ impl Load {
         self.news_due |= self.busy();
         true
     }
-    /// It goes on when the card is closed.
+    /// It goes on when the card is closed. The helper finishes an update by itself, but no download comes after it.
     pub fn busy(&self) -> bool {
-        matches!(self.is, Is::Going(..) | Is::Joining | Is::Updating)
+        matches!(self.is, Is::Going(..) | Is::Joining)
     }
     /// What a small card says when the big one is closed: title, words, and what a click opens. None: not over yet.
     pub fn end(&self) -> Option<(String, String, String)> {
@@ -310,13 +311,13 @@ impl Load {
         let size = |b: u64| if b > 0 { weigh(b) } else { String::new() };
         let normal = match p.normal {
             (0, _) => String::new(),
-            (h, b) => format!("{h}p, {}", size(b)),
+            (h, b) => both(&format!("{h}p"), &size(b)),
         };
         let mut v = vec![("normal", "Video, plays everywhere", normal)];
         if p.best.0 > p.normal.0 {
-            v.push(("best", "Best quality", format!("{}p, {}", p.best.0, size(p.best.1))))
+            v.push(("best", "Best quality", both(&format!("{}p", p.best.0), &size(p.best.1))))
         }
-        v.push(("sound", "Only the sound", format!("MP3, {}", size(p.secs * 24_000))));
+        v.push(("sound", "Only the sound", both("MP3", &size(p.secs * 24_000))));
         v
     }
 }
@@ -462,12 +463,11 @@ impl Sheet for Card {
             Do::Update | Do::Again => {
                 if let Some(l) = &mut *self.load.borrow_mut() {
                     let update = matches!(word, Do::Update);
-                    if l.to.is_none() {
-                        l.begin()
-                    } else {
+                    if l.tell(if update { "update" } else { "again" }) {
                         l.since = Instant::now();
-                        l.is = if update { Is::Updating } else { Is::Looking };
-                        l.tell(if update { "update" } else { "again" })
+                        l.is = if update { Is::Updating } else { Is::Looking }
+                    } else {
+                        l.begin()
                     }
                 }
                 self.first().map(Want::Focus).into_iter().collect()
@@ -502,8 +502,7 @@ impl Sheet for Card {
                         (0, ..) => String::new(),
                         (s, ..) => time(s),
                     };
-                    let both = [&q.by[..], &more].into_iter().filter(|t| !t.is_empty());
-                    both.collect::<Vec<_>>().join(", ")
+                    both(&q.by, &more)
                 };
                 match &l.is {
                     Is::Looking => {
@@ -520,7 +519,7 @@ impl Sheet for Card {
                         small(&info(), 66.0);
                         for (i, (_, name, more)) in l.rows().into_iter().enumerate() {
                             let b = Rect::new(r.x + 12.0, r.y + 100.0 + i as f32 * ROW, r.w - 24.0, ROW - 4.0);
-                            let k = p.item(Act::Do(PICK, i), b, &format!("{name}, {more}"), Kind::Button);
+                            let k = p.item(Act::Do(PICK, i), b, &both(name, &more), Kind::Button);
                             p.light(b, 11.0, 0.35 + k);
                             let c = (mix(INK, WHITE, k), 1.0);
                             let t = Rect::new(b.x + 14.0, b.y, 200.0, b.h);
@@ -556,13 +555,7 @@ impl Sheet for Card {
                         small(&t, 112.0)
                     }
                     Is::Have(a, b) => {
-                        let what = match (&a[..], &b[..]) {
-                            (a, _) if a.ends_with(".mp3") => "the sound of this",
-                            ("", _) => "these photos",
-                            (_, "") => "this video",
-                            _ => "this post",
-                        };
-                        head(&format!("You already have {what}"));
+                        head(&format!("You already have {}", what(a, b)));
                         title(&l.post.title);
                         let at = |p: &str| {
                             let d = std::path::Path::new(p).parent()?.file_name()?;
@@ -593,6 +586,23 @@ impl Sheet for Card {
             p.button(Act::Do(WORD, i), b, name, bright);
             at -= wide + 8.0
         }
+    }
+}
+/// With a comma, when there are two.
+fn both(a: &str, b: &str) -> String {
+    let all = [a, b].into_iter().filter(|t| !t.is_empty());
+    all.collect::<Vec<_>>().join(", ")
+}
+/// What these files are. Several of a kind are in a folder.
+fn what(a: &str, b: &str) -> &'static str {
+    let one = |p: &str, ends: &[&str]| ends.iter().any(|e| p.ends_with(e));
+    match (a, b) {
+        (a, "") if a.ends_with(".mp3") => "the sound of this",
+        (a, "") if one(a, &[".mp4", ".webm", ".mkv", ".mov"]) => "this video",
+        (_, "") => "these videos",
+        ("", b) if one(b, &[".jpg", ".png", ".webp", ".heic"]) => "this photo",
+        ("", _) => "these photos",
+        _ => "this post",
     }
 }
 /// 1:02:03, or 4:05.
@@ -646,6 +656,31 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn words_for_files() {
+        assert_eq!(what("C:\\V\\a.mp4", ""), "this video");
+        assert_eq!(what("C:\\V\\a post", ""), "these videos");
+        assert_eq!(what("C:\\M\\a.mp3", ""), "the sound of this");
+        assert_eq!(what("", "C:\\P\\a.jpg"), "this photo");
+        assert_eq!(what("", "C:\\P\\a post. Two"), "these photos");
+        assert_eq!(what("C:\\V\\a post", "C:\\P\\a post"), "this post");
+        assert_eq!(both("1080p", ""), "1080p");
+        assert_eq!(both("1080p", "38 MB"), "1080p, 38 MB");
+    }
+    /// The helper ended, and then you press "Try again".
+    #[test]
+    fn again_without_a_helper() {
+        let mut l = Load::new(Link::find("https://youtu.be/aqz-KE-bpKQ").unwrap(), 0);
+        let mut gone = Command::new("cmd").args(["/c", "exit"]).stdin(Stdio::piped()).spawn().unwrap();
+        l.to = gone.stdin.take();
+        gone.wait().unwrap();
+        l.is = Is::Bad("full".into());
+        let all: Shared = Rc::new(RefCell::new(Some(l)));
+        let mut c = Card::new(all.clone());
+        c.act(&Act::Do(WORD, 1));
+        // A new one was asked for. In a test there is none, and it says so.
+        assert!(all.borrow().as_ref().unwrap().is == Is::Bad("odd".into()));
     }
     #[test]
     fn times() {

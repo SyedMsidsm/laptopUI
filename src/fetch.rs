@@ -384,6 +384,16 @@ fn end_others() {
         thread::sleep(Duration::from_millis(50))
     }
 }
+fn runs(id: u32) -> bool {
+    unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).is_ok_and(|h| {
+            let mut code = 0;
+            let on = GetExitCodeProcess(h, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+            let _ = CloseHandle(h);
+            on
+        })
+    }
+}
 fn wipe(d: &Path) {
     // Windows lets go of the files of an ended program a moment later.
     for _ in 0..20 {
@@ -411,8 +421,13 @@ pub fn helper(url: &str) {
     }
     let all = safety::mine().join("fetch");
     let work = all.join(std::process::id().to_string());
-    // What an older one left when it broke.
-    let _ = fs::remove_dir_all(&all);
+    // What older ones left when they broke. One that still runs may be busy with an update or your files.
+    for d in fs::read_dir(&all).into_iter().flatten().flatten() {
+        if !d.file_name().to_str().and_then(|n| n.parse().ok()).is_some_and(runs) {
+            let _ = fs::remove_dir_all(d.path());
+        }
+    }
+    let _ = fs::remove_dir_all(&work);
     if fs::create_dir_all(work.join("t")).is_err() {
         return say("bad\tfull");
     }
@@ -477,8 +492,13 @@ fn go(link: &Link, work: &Path, how: &mut Option<String>, asked: &Receiver<Strin
         best.size,
         p.items.len() - films
     ));
-    if link.tube && how.is_none() {
-        *how = Some(asked.recv().map_err(|_| "old")?)
+    if link.tube {
+        if how.is_none() {
+            *how = Some(asked.recv().map_err(|_| "old")?)
+        } else {
+            // You chose before it broke, so the card must not ask again.
+            say("go\t0\t0\t0")
+        }
     }
     let how = how.as_deref().unwrap_or("");
     let (what, size) = match how {
@@ -828,6 +848,13 @@ mod tests {
         assert_eq!(ending(b"<html>"), None);
         assert_eq!(photo("https://evil.com/a.jpg", Path::new("x")), Err("old"));
         assert_eq!(photo("https://evil.com/.fbcdn.net/", Path::new("x")), Err("old"));
+    }
+    #[test]
+    fn who_still_runs() {
+        assert!(runs(std::process::id()));
+        let mut c = Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
+        c.wait().unwrap();
+        assert!(!runs(c.id()));
     }
     #[test]
     fn one_bar_for_two_parts() {
