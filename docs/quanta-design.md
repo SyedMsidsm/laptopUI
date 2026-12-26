@@ -450,7 +450,7 @@ The code is on GitHub: https://github.com/SyedMsidsm/laptopUI. The `design/` fol
 
 1. **Start it:** copy a link, press Win+V and click Download on it. Or paste the link into Start and press Enter. "Download" in Start shows the card again.
 2. **Choose (YouTube):** up to 1080p in H.264, which plays everywhere. Best quality, when there is more. Or only the sound as MP3. Instagram starts at once.
-3. **Where it goes:** Videos in `Videos\Downloaded Videos`, photos in `Pictures\Downloaded Pictures`, sound in `Music\Downloaded Music`. A post with several things gets a folder of its own.
+3. **Where it goes:** Videos in `Videos\Downloaded Videos`, sound in `Videos\Downloaded Sounds`, photos in `Pictures\Downloaded Photos`. Quanta makes the three folders when it starts. A post with several things gets a folder of its own.
 4. **While it works:** you can close the card at any time, only Cancel ends the download. A small card in the corner says how far it is, then "Downloaded" and the folder. It stays until you click it or close it. "Download" in Start shows the last one again. Cancel, or turning Quanta off, leaves no half file.
 5. **Twice:** if you already have it and the file is still there, the card says so before anything starts. You can open it, show it in its folder, or download it again. The list is `downloads.txt` in Quanta's own folder. A file that you moved or renamed counts as gone.
 6. **Safe:** only real addresses of the two sites, and the address is built again from the id. No login and no cookies are used. Pictures come only from Instagram's own servers.

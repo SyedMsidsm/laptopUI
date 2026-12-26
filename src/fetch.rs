@@ -20,7 +20,7 @@ use windows::{
         Foundation::*,
         Storage::FileSystem::GetDiskFreeSpaceExW,
         System::{JobObjects::*, Power::*, Threading::*},
-        UI::Shell::{FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos},
+        UI::Shell::{FOLDERID_Pictures, FOLDERID_Videos},
     },
     core::*,
 };
@@ -335,6 +335,24 @@ fn why(said: &str) -> &'static str {
         _ if has(&["private", "login", "log in", "logged-in", "sign in", "members", "join this channel"]) => "private",
         _ if has(&["unavailable", "not available", "removed", "does not exist", "error 404", "terminated"]) => "gone",
         _ => "old",
+    }
+}
+
+// ---- Your folders
+/// Windows' own folder, how it is called, and ours in it.
+pub struct Home(GUID, pub &'static str, pub &'static str);
+pub const VIDEOS: Home = Home(FOLDERID_Videos, "Videos", "Downloaded Videos");
+pub const SOUNDS: Home = Home(FOLDERID_Videos, "Videos", "Downloaded Sounds");
+pub const PHOTOS: Home = Home(FOLDERID_Pictures, "Pictures", "Downloaded Photos");
+impl Home {
+    fn path(&self) -> Option<PathBuf> {
+        Some(shot::folder(&self.0)?.join(self.2))
+    }
+}
+/// They are there from the start, so you see them before the first download.
+pub fn homes() {
+    for d in [VIDEOS, SOUNDS, PHOTOS].iter().filter_map(Home::path) {
+        let _ = fs::create_dir_all(d);
     }
 }
 
@@ -708,12 +726,12 @@ fn place(all: Vec<PathBuf>, stem: &str, sound: bool) -> Done<()> {
             said += "\t";
             continue;
         }
-        let (home, sub) = match (pics, sound) {
-            (true, _) => (&FOLDERID_Pictures, "Downloaded Pictures"),
-            (_, true) => (&FOLDERID_Music, "Downloaded Music"),
-            _ => (&FOLDERID_Videos, "Downloaded Videos"),
+        let home = match (pics, sound) {
+            (true, _) => PHOTOS,
+            (_, true) => SOUNDS,
+            _ => VIDEOS,
         };
-        let to = shot::folder(home).ok_or("full")?.join(sub);
+        let to = home.path().ok_or("full")?;
         let to = if many { fresh(&to, stem).ok_or("full")? } else { to };
         let mut last = to.clone();
         for (i, f) in mine {

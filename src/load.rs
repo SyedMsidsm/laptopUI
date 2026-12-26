@@ -1,6 +1,6 @@
 //! The card of a download: which quality, how far it is, and where it went. The work itself is in fetch.rs, in a helper program.
 use crate::{
-    fetch::Link,
+    fetch::{Home, Link, PHOTOS, SOUNDS, VIDEOS},
     gfx::*,
     ring::weigh,
     sheet::{Sheet, Want},
@@ -236,11 +236,12 @@ impl Load {
             }
             Is::Joining => ("Almost done".into(), post()),
             Is::Done(a, b) => {
+                let one = |h: Home| format!("In {}, in the folder {}.", h.1, h.2);
                 let at = match (&a[..], &b[..]) {
-                    ("", _) => "In Pictures, in the folder Downloaded Pictures.",
-                    (_, "") if self.sound => "In Music, in the folder Downloaded Music.",
-                    (_, "") => "In Videos, in the folder Downloaded Videos.",
-                    _ => "In the folders Downloaded Videos and Downloaded Pictures.",
+                    ("", _) => one(PHOTOS),
+                    (_, "") if self.sound => one(SOUNDS),
+                    (_, "") => one(VIDEOS),
+                    _ => format!("In the folders {} and {}.", VIDEOS.2, PHOTOS.2),
                 };
                 (format!("Downloaded: {}", post()), format!("{at} Click to see it."))
             }
@@ -260,8 +261,8 @@ impl Load {
     }
     fn went(&self) -> String {
         let (f, p) = (self.post.films, self.post.photos);
-        let one = |n: u64, what: &str, home: &str| {
-            let sub = format!("in {home}, in the folder Downloaded {home}.");
+        let one = |n: u64, what: &str, home: Home| {
+            let sub = format!("in {}, in the folder {}.", home.1, home.2);
             match n {
                 0 => String::new(),
                 1 if f + p == 1 => format!("The {what} is {sub}"),
@@ -270,9 +271,9 @@ impl Load {
             }
         };
         if self.sound {
-            return one(1, "sound", "Music").replace("1 sound", "The sound");
+            return one(1, "sound", SOUNDS).replace("1 sound", "The sound");
         }
-        let t = format!("{} {}", one(f, "video", "Videos"), one(p, "photo", "Pictures"));
+        let t = format!("{} {}", one(f, "video", VIDEOS), one(p, "photo", PHOTOS));
         t.trim().into()
     }
     fn wrong(&self, w: &str) -> (&'static str, String) {
@@ -519,7 +520,7 @@ impl Sheet for Card {
             None => {
                 head("Download");
                 long("Copy a link from YouTube or Instagram, press Win+V and click Download on it. Or paste the link into Start.");
-                small("Videos go into Downloaded Videos, in your Videos folder.", 90.0)
+                small("You find them in Videos and Pictures, in the Downloaded folders.", 90.0)
             }
             Some(l) => {
                 let dots = ".".repeat((l.since.elapsed().as_millis() / 400 % 4) as usize);
@@ -710,6 +711,13 @@ mod tests {
         assert_eq!(says(&l), "");
         l.is = Is::Done("C:\\V\\a.mp4".into(), String::new());
         assert_eq!(says(&l), "Downloaded: A film");
+        let at = |l: &Load| l.small().unwrap().1;
+        assert_eq!(at(&l), "In Videos, in the folder Downloaded Videos. Click to see it.");
+        l.sound = true;
+        assert_eq!(at(&l), "In Videos, in the folder Downloaded Sounds. Click to see it.");
+        assert_eq!(l.went(), "The sound is in Videos, in the folder Downloaded Sounds.");
+        l.is = Is::Done(String::new(), "C:\\P\\a.jpg".into());
+        assert_eq!(at(&l), "In Pictures, in the folder Downloaded Photos. Click to see it.");
     }
     #[test]
     fn words_for_files() {

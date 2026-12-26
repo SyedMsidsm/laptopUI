@@ -397,6 +397,8 @@ pub fn run(off: HANDLE) -> Result<()> {
         )?;
         let mut d = Desk::new()?;
         d.dress();
+        // A slow disk must not hold up the desktop.
+        std::thread::spawn(crate::fetch::homes);
         d.ask_screens()?;
         let watch = |a, b| {
             SetWinEventHook(
