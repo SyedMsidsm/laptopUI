@@ -1,0 +1,6 @@
+target/
+.code-review-graph/
+# App icons of other companies, and a sound that may not be passed on.
+design/
+sounds/
+assets/output-check.wav

@@ -1,0 +1,108 @@
+//! Quanta: a calm, light space desktop for Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod access;
+mod apps;
+mod bar;
+mod bits;
+mod clips;
+mod convert;
+mod cursor;
+mod deep;
+mod desk;
+mod emoji;
+mod files;
+mod find;
+mod flip;
+mod folders;
+mod gfx;
+mod jump;
+mod keys;
+mod lines;
+mod media;
+mod names;
+mod notify;
+mod office;
+mod paper;
+mod pdf;
+mod pics;
+mod pins;
+mod playing;
+mod pointer;
+mod prompt;
+mod quick;
+mod recent;
+mod ring;
+mod run;
+mod safety;
+mod screens;
+mod setup;
+mod sheet;
+mod shot;
+mod skin;
+mod sky;
+mod snap;
+mod spaces;
+mod spot;
+mod start;
+mod sum;
+mod switches;
+mod sys;
+mod tasks;
+mod time;
+mod tray;
+mod ui;
+mod voice;
+mod watch;
+mod weather;
+mod words;
+use windows::Win32::{System::Ole::OleInitialize, UI::HiDpi::*};
+
+fn main() {
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let id = args.get(1).and_then(|a| a.parse().ok());
+    match (args.first().map(String::as_str), id) {
+        (Some("desktop"), Some(guard)) => desktop(guard),
+        (Some("guard"), Some(desktop)) => safety::guard_for(desktop),
+        (Some("off"), _) => safety::off(),
+        // The helper that lists all file names. It ends with the desktop it works for.
+        (Some("names"), Some(desktop)) => {
+            safety::end_with(desktop);
+            let all = args.get(2).is_some_and(|a| a == "all");
+            std::process::exit(names::walk(all).is_err() as i32)
+        }
+        // The window to choose files, for the task manager and the converter.
+        (Some("pick"), Some(desktop)) => {
+            safety::end_with(desktop);
+            let owner = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(0);
+            let many = args.get(3).is_some_and(|a| a == "many");
+            print!("{}", watch::choose(owner, many).unwrap_or_default())
+        }
+        // The helper that hears whether you talk, while the teleprompter follows you.
+        (Some("voice"), Some(desktop)) => {
+            safety::end_with(desktop);
+            voice::listen(std::env::var_os("QUANTA_VOICE"))
+        }
+        // The helper that converts files. It ends when the desktop stops talking to it.
+        (Some("convert"), _) => convert::helper(),
+        _ => safety::guard(),
+    }
+}
+fn desktop(guard: u32) {
+    let Some(off) = safety::claim() else { return };
+    // The same as CoInitializeEx, and it can carry things into other programs.
+    let _ = unsafe { OleInitialize(None) };
+    safety::keep_guarded(guard);
+    let end = desk::run(off);
+    clips::settle();
+    match end {
+        Ok(()) => {
+            safety::restore();
+            std::process::exit(0)
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(safety::AGAIN)
+        }
+    }
+}

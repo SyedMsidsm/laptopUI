@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img"><title>Quanta</title>
+<rect width="256" height="256" rx="57.6" fill="#050607"/>
+<rect x="1" y="1" width="254" height="254" rx="56.6" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>
+<path fill="#F3F5F4" d="M159.62 201.49A80 80 0 1 1 201.49 159.62A30.77 30.77 0 0 0 192.5 156.29A58.46 58.46 0 1 0 156.29 192.5A30.77 30.77 0 0 0 159.62 201.49Z"/>
+<circle fill="#39FF5A" cx="186.46" cy="186.46" r="21.54"/>
+</svg>
