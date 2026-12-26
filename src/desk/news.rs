@@ -202,6 +202,11 @@ impl Desk {
                             self.show_cards(list)?;
                             return self.look_into(&n.key).map(|_| None);
                         }
+                        if *what == 1 && n.key == start::OWN_DOWNLOAD {
+                            self.hover = None;
+                            self.show_cards(list)?;
+                            return self.show_load().map(|_| None);
+                        }
                         if *what == 1 && n.id == 0 && n.key.contains(":\\") {
                             apps::open(Path::new(&n.key))
                         } else if *what == 1 && !n.key.is_empty() {
@@ -218,6 +223,11 @@ impl Desk {
             c.dirty = true
         }
         Ok(None)
+    }
+}
+impl Cards {
+    pub fn drop_key(&mut self, key: &str) {
+        self.list.retain(|c| c.0.key != key)
     }
 }
 impl Drop for Cards {

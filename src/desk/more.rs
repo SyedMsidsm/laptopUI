@@ -49,6 +49,7 @@ pub struct More {
     screens: Option<Instant>,
     shot: Option<crate::shot::Shot>,
     film: Option<crate::record::Film>,
+    pub load: crate::load::Shared,
     /// The picture is on its way to the disk.
     pub shooting: Option<std::sync::mpsc::Receiver<(Option<PathBuf>, bool)>>,
     pub job: Option<crate::files::Job>,

@@ -2,6 +2,7 @@
 use crate::{
     apps::Apps,
     bits::*,
+    fetch::Link,
     find::{self, APP, CAPS, FILE, HEADS, Hit, Query, REST as SYS, SET, TEXT},
     gfx::*,
     pins::{self, To},
@@ -19,13 +20,15 @@ pub const OWN_PROMPTER: &str = "quanta:prompter";
 pub const OWN_TASKS: &str = "quanta:tasks";
 pub const OWN_POINTER: &str = "quanta:pointer";
 pub const OWN_CONVERTER: &str = "quanta:converter";
-pub const OWN: [(&str, &str); 6] = [
+pub const OWN_DOWNLOAD: &str = "quanta:download";
+pub const OWN: [(&str, &str); 7] = [
     (OWN_SETTINGS, "Quanta settings"),
     (OWN_CLIPS, "Clipboard"),
     (OWN_PROMPTER, "Teleprompter"),
     (OWN_TASKS, "Task manager"),
     (OWN_POINTER, "Pointer"),
     (OWN_CONVERTER, "Converter"),
+    (OWN_DOWNLOAD, crate::load::NAME),
 ];
 pub fn own(id: &str) -> bool {
     id.starts_with("quanta:")
@@ -54,6 +57,7 @@ pub fn own_icon(g: &Gfx, id: &str, x: f32, y: f32, size: f32, c: u32, dot: u32) 
             16.1,
             13.4,
         ),
+        OWN_DOWNLOAD => (crate::load::ICON, 15.6, 5.2),
         _ => (GEAR, 10.0, 10.0),
     };
     let k = size / 20.0;
@@ -89,6 +93,8 @@ pub enum Do {
     Update,
     /// The answer of a sum.
     Take(String),
+    /// The address of a video or a post, to download.
+    Load(String),
     /// Asks the internet, in your browser.
     Web(String),
     Forget,
@@ -188,12 +194,14 @@ pub struct Start {
     recent: Vec<(String, String)>,
     asked: Option<Receiver<Vec<(String, String)>>>,
     sum: Option<String>,
+    link: Option<Link>,
     /// Your name in Windows and your picture there, read when they are first drawn.
     me: Option<(String, Option<ID2D1Bitmap>)>,
     /// The new list of pinned apps, for desk.rs to keep.
     pub pins: Option<Vec<String>>,
 }
 enum Row {
+    Load(Link),
     Sum(String),
     Web,
     Head(u8, String),
@@ -226,6 +234,7 @@ impl Start {
             recent: vec![],
             asked,
             sum: None,
+            link: None,
             me: None,
             pins: None,
             text: Text::empty(200),
@@ -263,6 +272,7 @@ impl Start {
         self.group = None;
         self.hold = None;
         self.sum = crate::sum::sum(&self.text.s);
+        self.link = Link::find(&self.text.s);
         let q = Query::new(&self.text.s);
         let mut v: Vec<Hit> = apps
             .iter()
@@ -487,6 +497,7 @@ impl Start {
             return v;
         }
         let mut v: Vec<Row> = self.sum.clone().map(Row::Sum).into_iter().collect();
+        v.extend(self.link.clone().map(Row::Load));
         let Some(best) = self.best() else {
             // While the files are still searched, Enter must not go to the internet.
             if !self.waiting {
@@ -711,6 +722,7 @@ impl Start {
         match kind {
             "sum" => return (vec![("Copy".into(), Do::Take(id))], false),
             "web" => return (vec![("Search the web".into(), Do::Web(id))], false),
+            "load" => return (vec![("Download".into(), Do::Load(id))], false),
             _ => {}
         }
         let mut v = vec![("Open".to_string(), Do::Open(id.clone()))];
@@ -785,6 +797,7 @@ impl Start {
                 return Some(match kind {
                     "sum" => Do::Take(id),
                     "web" => Do::Web(id),
+                    "load" => Do::Load(id),
                     _ => Do::Open(id),
                 });
             }
@@ -1448,6 +1461,23 @@ impl Start {
                         Align::Left,
                         (REST, 1.0),
                     )
+                }
+                Row::Load(l) => {
+                    let spot = Rect::new(12.0, y, v.w - 24.0, 76.0);
+                    y += 76.0;
+                    let say = format!("Download from {}", l.site());
+                    let (r, seen, lit) = self.put(p, go("load", &l.url()), spot, &say);
+                    if !seen {
+                        continue;
+                    }
+                    p.light(r, 16.0, lit);
+                    let c = (mix(SOFT, WHITE, lit), 1.0);
+                    let (x, w) = (r.x + 62.0, r.w - 107.0);
+                    g.icon(crate::load::ICON, r.x + 30.0, r.y + 36.0, 26.0, 1.4, c, false);
+                    let t = Rect::new(x, r.y + 10.0, w, 34.0);
+                    g.text(&say, t, 19.0, 300, Align::Left, c);
+                    let t = Rect::new(x, r.y + 46.0, w, 18.0);
+                    g.text("Enter downloads it", t, 13.0, 400, Align::Left, (REST, 1.0))
                 }
                 Row::Web => {
                     let words = self.text.s.trim().to_string();

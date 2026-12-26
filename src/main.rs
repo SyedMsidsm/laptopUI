@@ -10,6 +10,7 @@ mod cursor;
 mod deep;
 mod desk;
 mod emoji;
+mod fetch;
 mod files;
 mod find;
 mod flip;
@@ -18,6 +19,7 @@ mod gfx;
 mod jump;
 mod keys;
 mod lines;
+mod load;
 mod media;
 mod names;
 mod notify;
@@ -96,6 +98,8 @@ fn main() {
         }
         // The helper that converts files. It ends when the desktop stops talking to it.
         (Some("convert"), _) => convert::helper(),
+        // The helper that downloads. It ends when the desktop stops talking to it.
+        (Some("fetch"), _) => fetch::helper(args.get(1).map_or("", |a| a)),
         // The helper that films the screen. When the desktop ends it saves the film first.
         (Some("record"), _) => record::helper(&args[1..]),
         _ => safety::guard(),

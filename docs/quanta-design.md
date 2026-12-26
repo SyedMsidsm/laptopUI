@@ -6,7 +6,7 @@ How it looks is already agreed: the "Quanta design" page, with copies in `design
 
 ## 1. What it is
 
-A calm space desktop for your Windows laptop: moving stars, a small watch, one strip on the left, and your own Start, folders, clipboard, teleprompter, task manager, converter and pointer.
+A calm space desktop for your Windows laptop: moving stars, a small watch, one strip on the left, and your own Start, folders, clipboard, teleprompter, task manager, converter, pointer and downloads.
 
 **These must always be true:**
 
@@ -32,7 +32,7 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 | --- | --- | --- |
 | Desktop | Always | Stars, watch, strip, keys, all panels. Saves the clipboard and the task history |
 | Guard | Always, tiny | Waits. If the desktop role dies, it brings back the taskbar and pointers |
-| Worker | Only during a job | Converts files, follows your voice |
+| Worker | Only during a job | Converts files, follows your voice, downloads |
 | Admin | Only when needed | Two fixed jobs: end parts of Windows, measure network per app |
 
 - **Admin rights:** Windows asks you once, at setup. The program sits in Program Files, so other programs cannot swap it.
@@ -51,6 +51,7 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 | Teleprompter | Moves at your own learned speed while you talk, stops when you stop, and the mouse wheel puts it right. Hidden from people when you share your screen |
 | Task manager | Asks Windows for the numbers directly. One line of history every 5 minutes, about 2 to 3 MB for 30 days. End task asks the app to close first |
 | Converter | Rust libraries for PDF, pictures, text and EPUB. Office files to PDF use your installed Office. Without Office, those choices do not show. Video and sound use the parts that Windows already has, and the graphics chip |
+| Downloads | yt-dlp and FFmpeg, which have to be on the laptop already. They run only during a download, with their own settings switched off. Photos of Instagram are fetched by Quanta itself |
 | Pointer | Given to Windows for this session only, so it costs almost nothing while running and Windows' own settings never change |
 | Weather | Open-Meteo: free for non-commercial use, no account, and it must be named in the app |
 
@@ -444,6 +445,17 @@ Three switches are off until you want them, because they change Windows itself: 
 What is different from the plan, and what is not tested, stands at the end of [step-8-plan.md](step-8-plan.md).
 
 The code is on GitHub: https://github.com/SyedMsidsm/laptopUI. The `design/` folder stays on the laptop, because it shows app icons of other companies. Still open: a licence, a check of the name, and a signature so that Windows trusts it.
+
+**Downloads, built on 26 December 2026.** Videos from YouTube, and reels, videos and photos from Instagram.
+
+1. **Start it:** copy a link, press Win+V and click Download on it. Or paste the link into Start and press Enter. "Download" in Start shows the card again.
+2. **Choose (YouTube):** up to 1080p in H.264, which plays everywhere. Best quality, when there is more. Or only the sound as MP3. Instagram starts at once.
+3. **Where it goes:** Videos in `Videos\Downloaded Videos`, photos in `Pictures\Downloaded Pictures`, sound in `Music\Downloaded Music`. A post with several things gets a folder of its own.
+4. **While it works:** you can close the card. A small card says when it is done. Cancel, or turning Quanta off, leaves no half file.
+5. **Twice:** if you already have it and the file is still there, the card says so before anything starts. You can open it, show it in its folder, or download it again. The list is `downloads.txt` in Quanta's own folder. A file that you moved or renamed counts as gone.
+6. **Safe:** only real addresses of the two sites, and the address is built again from the id. No login and no cookies are used. Pictures come only from Instagram's own servers.
+
+Limits: one download at a time. No private posts, stories, playlists or links that start with `instagram.com/share/`. The owner's rights still count: download your own videos, free ones, or ones you may save.
 
 ## 6. The last two panels
 

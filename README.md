@@ -14,7 +14,7 @@ A calm, light space desktop for Windows 11: moving stars, a small watch, and one
 - **Time:** the month, notifications, do not disturb and focus time.
 - **Folders and files:** groups for what lies on the desktop, and any folder or drive. Rename, copy, move and delete, with Undo.
 - **Quick settings:** sound for each app, microphone, Wi-Fi, Bluetooth, hotspot, battery saver, night light, second screen.
-- **Tools:** clipboard history, teleprompter that follows your voice, task manager with 30 days of history, file converter (pictures, PDF, Office, video, sound), mouse pointers, screenshots, screen recording, emoji, Run box.
+- **Tools:** clipboard history, teleprompter that follows your voice, task manager with 30 days of history, file converter (pictures, PDF, Office, video, sound), mouse pointers, screenshots, screen recording, emoji, Run box, downloads from YouTube and Instagram.
 
 ## Build it
 
@@ -39,13 +39,14 @@ Turn it off, and the Windows taskbar comes back:
 ## What stays the same
 
 - **Your files stay yours.** Delete means Recycle Bin, and the converter always makes a new file.
-- **Private.** There is no account and nothing is measured. Only the weather uses the internet, from [Open-Meteo](https://open-meteo.com), and it sends only the place of the city you chose. "Search the web" opens your own browser.
+- **Private.** There is no account and nothing is measured. The weather comes from [Open-Meteo](https://open-meteo.com), and only the place of the city you chose is sent. A download goes to YouTube or Instagram, only when you click it, without your login. "Search the web" opens your own browser.
 - **Safe to stop.** A second small process waits. If the desktop crashes, it puts the taskbar, the keys and the pointers back.
 
 ## Good to know
 
 - English and Urdu work everywhere, also right to left.
 - Converting Office files to PDF needs Microsoft Office.
+- Downloads need [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg: `winget install yt-dlp.yt-dlp`. Only download what you may save.
 - The program is not signed, so Windows may warn you.
 - The password box, the question for admin rights and Windows' own Settings app stay as Windows made them.
 

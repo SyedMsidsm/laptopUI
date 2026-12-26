@@ -1,7 +1,9 @@
 //! The desktop, fourth part: files on their way, and drives that come and go.
 use super::*;
 use crate::{
+    fetch::Link,
     files::{self, Job, Plan, Why},
+    load::{self, Card, Load},
     notify::New,
 };
 
@@ -125,6 +127,7 @@ impl Desk {
     /// Once a second.
     pub fn stuff_time(&mut self) -> Result<()> {
         self.show_work();
+        self.load_left()?;
         let now = files::letters();
         let was = self.more.letters.replace(now).unwrap_or(now);
         let Some(d) = files::disks(now & !was).into_iter().next() else {
@@ -148,6 +151,81 @@ impl Desk {
         self.show_folders()?;
         self.with_folders(|f, _, _| f.look_into(root.into()));
         Ok(())
+    }
+    /// A link from Start or the clipboard. While one is on its way, that one shows up.
+    pub fn load(&mut self, link: Link) -> Result<()> {
+        let busy = self.more.load.borrow().as_ref().is_some_and(Load::busy);
+        if !busy {
+            // The old one is dropped, and stops.
+            *self.more.load.borrow_mut() = Some(Load::new(link, self.strip.hwnd.0 as isize))
+        }
+        self.show_load()
+    }
+    /// You chose Download in the clipboard.
+    pub fn bar_load(&mut self) -> Result<()> {
+        match self.with_bar(|b, _, _, _| b.load.take()).flatten() {
+            Some(l) => self.load(l),
+            None => Ok(()),
+        }
+    }
+    pub fn show_load(&mut self) -> Result<()> {
+        self.close();
+        self.sheet(Box::new(Card::new(self.more.load.clone())))
+    }
+    fn sees_load(&mut self) -> bool {
+        self.with_sheet(|s| s.name() == load::NAME) == Some(true)
+    }
+    pub fn load_news(&mut self) -> Result<()> {
+        if !self.more.load.borrow_mut().as_mut().is_some_and(Load::hear) {
+            return Ok(());
+        }
+        if self.sees_load() {
+            if let Some(l) = self.more.load.borrow_mut().as_mut() {
+                l.news_due &= l.busy()
+            }
+            let first = self.with_sheet(|s| s.first()).flatten();
+            if let Some(p) = &mut self.panel {
+                // Another page has other buttons.
+                if !p.keys || self.more.load.borrow().as_ref().is_some_and(|l| !l.busy()) {
+                    p.focus = first
+                }
+            }
+            self.panel_dirty = true;
+            return self.fit_sheet();
+        }
+        self.load_left()
+    }
+    /// The card is closed: what has begun goes on, everything else ends.
+    fn load_left(&mut self) -> Result<()> {
+        if self.more.load.borrow().is_none() || self.sees_load() {
+            return Ok(());
+        }
+        let (busy, end) = {
+            let mut l = self.more.load.borrow_mut();
+            let l = l.as_mut().unwrap();
+            (l.busy().then(|| std::mem::replace(&mut l.told, true)), l.end())
+        };
+        let key = start::OWN_DOWNLOAD.to_string();
+        match (busy, end) {
+            (Some(true), _) => Ok(()),
+            (Some(false), _) => {
+                let t = "It goes on. Click to see how far it is.";
+                self.own_card(load::NAME, "Downloading".into(), t.into(), key)
+            }
+            (None, end) => {
+                let due = self.more.load.borrow_mut().take().is_some_and(|l| l.news_due);
+                match end.filter(|_| due) {
+                    Some((title, text, key)) => {
+                        // The one that says it goes on is not true any more.
+                        if let Some(c) = &mut self.cards {
+                            c.drop_key(start::OWN_DOWNLOAD)
+                        }
+                        self.own_card(load::NAME, title, text, key)
+                    }
+                    None => Ok(()),
+                }
+            }
+        }
     }
     pub fn own_card(&mut self, app: &str, title: String, text: String, key: String) -> Result<()> {
         self.add_cards(vec![New {

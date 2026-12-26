@@ -2,6 +2,7 @@
 use crate::{
     bits::{Area, BIN, Menu, Note, Shelf, Text},
     clips::{self, Clip, Clips, Thing},
+    fetch::Link,
     find,
     gfx::*,
     keys,
@@ -48,6 +49,7 @@ pub enum Do {
     Make(u64),
     Edit(u64),
     Delete(u64),
+    Load(u64),
     Rename(u32),
     DropGroup(u32),
     AllButPinned,
@@ -98,12 +100,21 @@ pub struct Bar {
     over: Option<Act>,
     just: Option<u64>,
     pub out_at: Option<Instant>,
+    /// A link you want downloaded, for desk.rs.
+    pub load: Option<Link>,
     /// Opened by a touch of the edge: it leaves with the mouse.
     touch: bool,
     /// Where things were drawn last.
     spots: Vec<(Act, Rect)>,
     small: HashMap<u64, Option<ID2D1Bitmap>>,
     asked: RefCell<HashSet<u64>>,
+}
+/// A video or a post that can be downloaded.
+fn link(c: &Clip) -> Option<Link> {
+    match &c.thing {
+        Thing::Text(t) => Link::find(t),
+        _ => None,
+    }
 }
 fn soon(ms: u64) -> Option<Instant> {
     Some(Instant::now() + Duration::from_millis(ms))
@@ -133,6 +144,7 @@ impl Bar {
             over: None,
             just: None,
             out_at: if touch { soon(700) } else { None },
+            load: None,
             touch,
             spots: vec![],
             small: HashMap::new(),
@@ -324,6 +336,7 @@ impl Bar {
                 None => self.say("This text could not be opened.".into(), false),
             },
             Do::Delete(id) => self.delete(id, clips),
+            Do::Load(id) => self.load = clips.get(id).and_then(link),
             Do::Rename(g) => {
                 let n = clips.group(g).unwrap_or_default();
                 self.naming = Some((g, Text::new(n, 24)))
@@ -368,6 +381,7 @@ impl Bar {
                     Do::Groups(*id),
                     Do::Edit(*id),
                     Do::Delete(*id),
+                    Do::Load(*id),
                 ];
                 self.run(d[*n as usize].clone(), clips, room)
             }
@@ -419,6 +433,9 @@ impl Bar {
                 ];
                 if matches!(c.thing, Thing::Text(_)) {
                     v.push((s("Edit"), Do::Edit(id)))
+                }
+                if link(c).is_some() {
+                    v.insert(1, (s("Download"), Do::Load(id)))
                 }
                 v.push((s("Delete"), Do::Delete(id)));
                 self.sel = Some(Act::Clip(id));
@@ -1060,6 +1077,9 @@ impl Bar {
             ];
             if matches!(c.thing, Thing::Text(_)) {
                 all.push((2, "Edit", PEN))
+            }
+            if link(c).is_some() {
+                all.push((4, "Download", crate::load::ICON))
             }
             all.push((3, "Delete", BIN));
             let gap = (b.w - 14.0 - 34.0) / (all.len() - 1) as f32;

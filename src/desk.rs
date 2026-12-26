@@ -1918,6 +1918,7 @@ impl Desk {
                 self.mail_news()?;
                 self.files_news()?;
                 self.film_news()?;
+                self.load_news()?;
                 if self.more_stale() {
                     self.refresh()
                 }
@@ -2210,6 +2211,7 @@ impl Desk {
                     return Ok(true);
                 }
                 if self.with_bar(|b, c, _, r| b.act(&act, at, c, r)).is_some() {
+                    self.bar_load()?;
                     return Ok(true);
                 }
                 if self.with_tasks(|_, _, _| ()).is_some() {
@@ -3114,6 +3116,7 @@ impl Desk {
             }
             Do::Open(id) if id == start::OWN_CONVERTER => self.convert(&[])?,
             Do::Convert(v) => self.convert(&v)?,
+            Do::Open(id) if id == start::OWN_DOWNLOAD => self.show_load()?,
             Do::Open(id) if id == start::OWN_CLIPS => {
                 self.close();
                 self.show_bar(false)?
@@ -3150,6 +3153,11 @@ impl Desk {
             Do::Take(n) => {
                 bits::copy(&n);
                 self.note(format!("{n} copied."))
+            }
+            Do::Load(url) => {
+                if let Some(l) = crate::fetch::Link::find(&url) {
+                    self.load(l)?
+                }
             }
             Do::Web(words) => {
                 self.close();
@@ -3653,6 +3661,7 @@ impl Desk {
             .with_bar(|b, c, g, r| b.key(g, k, extra, c, r))
             .is_some()
         {
+            self.bar_load()?;
             if let Some(p) = &mut self.panel {
                 p.keys = true
             }

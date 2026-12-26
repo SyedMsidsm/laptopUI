@@ -206,8 +206,12 @@ impl Drop for Open {
         }
     }
 }
-/// One page over a safe connection. Nothing longer than any answer we ask for.
+/// One page. Nothing longer than any answer we ask for.
 fn get(host: PCWSTR, path: &str) -> Option<String> {
+    String::from_utf8(load(host, path, 1 << 18)?).ok()
+}
+/// Over a safe connection. None: it did not work, or there are more bytes than `most`.
+pub fn load(host: PCWSTR, path: &str, most: usize) -> Option<Vec<u8>> {
     let ok = |h: *mut c_void| (!h.is_null()).then_some(Open(h));
     unsafe {
         let me = ok(WinHttpOpen(
@@ -249,10 +253,10 @@ fn get(host: PCWSTR, path: &str) -> Option<String> {
             let mut n = 0;
             WinHttpReadData(q.0, b.as_mut_ptr().cast(), b.len() as u32, &mut n).ok()?;
             if n == 0 {
-                return String::from_utf8(all).ok();
+                return Some(all);
             }
             all.extend(&b[..n as usize]);
-            if all.len() > 1 << 18 {
+            if all.len() > most {
                 return None;
             }
         }
