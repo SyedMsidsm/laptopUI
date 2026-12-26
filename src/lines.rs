@@ -340,6 +340,14 @@ fn columns(rows: Vec<Row>) -> Vec<Vec<Row>> {
         .map(|v| v.into_iter().map(close).collect())
         .collect()
 }
+/// The words of a line, and the numbers in it.
+fn parts(r: &Row) -> (String, Vec<i64>) {
+    let t = r.text();
+    let digit = |c: char| c.is_ascii_digit();
+    let words = t.chars().filter(|c| !digit(*c)).collect();
+    let all = t.split(|c| !digit(c)).filter(|n| !n.is_empty());
+    (words, all.map(|n| n.parse().unwrap_or(-1)).collect())
+}
 fn blocks(mut pages: Vec<Vec<Row>>) -> Doc {
     // Page numbers and lines that repeat at the edge of every page are not text.
     if pages.len() > 2 {
@@ -351,21 +359,23 @@ fn blocks(mut pages: Vec<Vec<Row>>) -> Doc {
                     p.last().cloned()
                 }
             };
-            let bare = |r: &Row| {
-                r.text()
-                    .chars()
-                    .filter(|c| !c.is_ascii_digit())
-                    .collect::<String>()
-            };
             let all: Vec<_> = pages
                 .iter()
-                .filter_map(|p| edge(p))
-                .map(|r| (bare(&r), r.y as i32))
+                .enumerate()
+                .filter_map(|(i, p)| edge(p).map(|r| (i as i64, parts(&r), r.y as i32)))
                 .collect();
-            for p in pages.iter_mut() {
+            for (i, p) in pages.iter_mut().enumerate() {
                 let Some(r) = edge(p) else { continue };
-                let me = (bare(&r), r.y as i32);
-                if all.iter().filter(|a| **a == me).count() * 5 > all.len() * 3 {
+                let (me, y) = (parts(&r), r.y as i32);
+                // Each number stays the same or counts with the pages. Other numbers are a table.
+                let same = |(k, a, h): &&(i64, (String, Vec<i64>), i32)| {
+                    let step = i as i64 - k;
+                    *h == y
+                        && a.0 == me.0
+                        && a.1.len() == me.1.len()
+                        && a.1.iter().zip(&me.1).all(|(a, m)| m == a || m - a == step)
+                };
+                if all.iter().filter(same).count() * 5 > all.len() * 3 {
                     if top {
                         p.remove(0);
                     } else {
@@ -518,6 +528,32 @@ mod tests {
         let d = blocks(vec![rows(put("words", 50.0, 50.0)), vec![]]);
         let t = crate::words::to_text(&d);
         assert!(t.starts_with("words") && t.contains("Page 2 has no text"), "{t}")
+    }
+    #[test]
+    fn page_numbers_go_and_tables_stay() {
+        let page = |i: usize| {
+            let mut all = put("Report 2026", 50.0, 800.0);
+            for k in 0..3 {
+                let y = 700.0 - k as f32 * 20.0;
+                all.extend(put(&format!("{}", 1000 + i * 137 + k * 11), 50.0, y));
+                all.extend(put(&format!("{}", 5000 + i * 71 + k * 7), 300.0, y))
+            }
+            all
+        };
+        let text = |pages: Vec<Vec<Letter>>| {
+            crate::words::to_text(&blocks(pages.into_iter().map(rows).collect()))
+        };
+        let foot = |i: usize| put(&format!("Page {} of 12", i + 8), 280.0, 30.0);
+        let t = text((0..5).map(|i| [page(i), foot(i)].concat()).collect());
+        assert!(!t.contains("Report") && !t.contains("Page"), "{t}");
+        // Only the numbers: their first and last row stand at the edge.
+        let t = text((0..5).map(|i| page(i).split_off(11)).collect());
+        for i in 0..5 {
+            for k in 0..3 {
+                let n = format!("{}", 1000 + i * 137 + k * 11);
+                assert!(t.contains(&n), "{n} is gone: {t}")
+            }
+        }
     }
     #[test]
     fn two_columns() {

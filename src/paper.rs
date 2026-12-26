@@ -508,11 +508,7 @@ mod tests {
         use windows::Win32::System::Com::*;
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let f = std::env::temp_dir().join(format!("quanta-row-{}.pdf", std::process::id()));
-        // Letters, not numbers: lines that differ only in numbers at every edge are taken for page numbers.
-        let abc = |i: usize| (b'a' + (i % 26) as u8) as char;
-        let long: Vec<String> = (0..2000)
-            .map(|i| format!("w{}{}{}", abc(i / 676), abc(i / 26), abc(i)))
-            .collect();
+        let long: Vec<String> = (1000..3000).map(|i| format!("w{i}")).collect();
         let row = Block::Row(vec![vec![run("short")], vec![run(&long.join(" "))]]);
         assert!(print(&vec![row, Block::Para(vec![run("after")])], &f).is_ok());
         let d = crate::lines::read(&f, |_, _| {}).ok().unwrap();

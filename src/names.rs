@@ -43,6 +43,10 @@ const JUNK: u32 = 2;
 const WAY: u32 = 3;
 
 fn file(n: &str) -> PathBuf {
+    #[cfg(test)]
+    if let Some(p) = tests::PLACE.get() {
+        return p.0.join(n);
+    }
     safety::home().join(n)
 }
 fn word(b: &[u8], at: usize) -> u32 {
@@ -131,6 +135,10 @@ fn kind(up: u32, folder: &str, name: &str, own: &str) -> u32 {
     up
 }
 fn own() -> String {
+    #[cfg(test)]
+    if let Some(p) = tests::PLACE.get() {
+        return p.1.clone();
+    }
     env::var("USERPROFILE").unwrap_or_default()
 }
 fn long(p: &str) -> HSTRING {
@@ -1140,6 +1148,8 @@ impl Keeper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Where the list goes and whose files are yours, in tests. Not through the environment: the graphics driver of another test would follow it.
+    pub static PLACE: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
     #[test]
     fn meta() {
         let m = Meta {
@@ -1207,11 +1217,9 @@ mod tests {
         fs::write(mine.join("Documents\\old\\deep\\zebra one.txt"), "").unwrap();
         fs::write(mine.join("Documents\\zebra-two.txt"), "").unwrap();
         fs::write(mine.join("AppData\\zebra three.txt"), "").unwrap();
-        // Safe here: this is the only test that reads these.
-        unsafe {
-            env::set_var("LOCALAPPDATA", &home);
-            env::set_var("USERPROFILE", &mine);
-        }
+        PLACE
+            .set((home, mine.to_string_lossy().into_owned()))
+            .unwrap();
         walk(false).unwrap();
         take().unwrap();
         let mut n = Names::open(false).unwrap();
@@ -1264,7 +1272,6 @@ mod tests {
         );
         assert!(n.search("zebra", &|| true).is_none());
         drop(n);
-        // The graphics driver of another test may have put its cache in here.
-        let _ = fs::remove_dir_all(&base);
+        fs::remove_dir_all(&base).unwrap()
     }
 }
