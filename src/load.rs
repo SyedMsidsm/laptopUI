@@ -92,10 +92,8 @@ pub struct Load {
     since: Instant,
     post: Post,
     sound: bool,
-    /// You know that it goes on without the card.
-    pub told: bool,
-    /// It began, and you did not see the end yet.
-    pub news_due: bool,
+    /// No small card: you saw the end, or closed the small one.
+    pub quiet: bool,
 }
 /// There is one at a time. The desktop and the card look at the same one.
 // shortcut: one download at a time, make a list of them when somebody wants to queue many
@@ -116,8 +114,7 @@ impl Load {
             since: Instant::now(),
             post: Post::default(),
             sound: false,
-            told: false,
-            news_due: false,
+            quiet: false,
         };
         match old {
             Some([a, b, title]) => {
@@ -213,27 +210,46 @@ impl Load {
             "bad" => Is::Bad(s(1)),
             _ => return false,
         };
-        self.news_due |= self.busy();
+        // The end is always told.
+        self.quiet &= !self.over();
         true
     }
-    /// It goes on when the card is closed. The helper finishes an update by itself, but no download comes after it.
+    pub fn over(&self) -> bool {
+        matches!(self.is, Is::Done(..) | Is::Bad(_))
+    }
+    /// A new link has to wait for it.
     pub fn busy(&self) -> bool {
         matches!(self.is, Is::Going(..) | Is::Joining)
     }
-    /// What a small card says when the big one is closed: title, words, and what a click opens. None: not over yet.
-    pub fn end(&self) -> Option<(String, String, String)> {
-        match &self.is {
+    /// What the small card says while the big one is closed. None: this ends with the big one. The helper finishes an update by itself.
+    pub fn small(&self) -> Option<(String, String)> {
+        let post = || self.post.title.clone();
+        Some(match &self.is {
+            Is::Looking => ("Looking at the link".into(), "It takes a few seconds.".into()),
+            Is::Choosing => (
+                "Choose the quality".into(),
+                "Nothing is downloaded yet. Click here to choose.".into(),
+            ),
+            Is::Going(part, _, left) => {
+                let left = if *left > 0 { format!("{} left", time(*left)) } else { String::new() };
+                (both(&format!("Downloading {}%", part / 10), &left), post())
+            }
+            Is::Joining => ("Almost done".into(), post()),
             Is::Done(a, b) => {
-                let at = if a.is_empty() { b } else { a };
-                let t = format!("{} Click to open it.", self.went());
-                Some((self.post.title.clone(), t, at.clone()))
+                let at = match (&a[..], &b[..]) {
+                    ("", _) => "In Pictures, in the folder Downloaded Pictures.",
+                    (_, "") if self.sound => "In Music, in the folder Downloaded Music.",
+                    (_, "") => "In Videos, in the folder Downloaded Videos.",
+                    _ => "In the folders Downloaded Videos and Downloaded Pictures.",
+                };
+                (format!("Downloaded: {}", post()), format!("{at} Click to see it."))
             }
-            Is::Bad(w) => {
+            Is::Bad(w) if !self.quiet => {
                 let (title, text) = self.wrong(w);
-                Some((title.into(), text, String::new()))
+                (title.into(), text)
             }
-            _ => None,
-        }
+            Is::Bad(_) | Is::Have(..) | Is::Updating => return None,
+        })
     }
     /// What is on your disk: the videos or the sound, and the photos.
     fn files(&self) -> Option<(&str, &str)> {
@@ -335,21 +351,32 @@ enum Do {
     Update,
     Again,
     Copy,
+    Last,
 }
 pub struct Card {
     load: Shared,
+    /// Your newest download that is still there.
+    last: Option<String>,
 }
 const WIDE: f32 = 430.0;
 const ROW: f32 = 46.0;
 impl Card {
     pub fn new(load: Shared) -> Card {
-        Card { load }
+        let list = crate::bits::load(LIST).unwrap_or_default();
+        let last = list.lines().rev().find_map(|l| {
+            let w: Vec<&str> = l.split('\t').collect();
+            let mut files = w.get(1..3)?.iter().filter(|p| !p.is_empty());
+            files.find(|p| std::path::Path::new(p).exists()).map(|p| p.to_string())
+        });
+        Card { load, last }
     }
     /// The last one is the bright one.
     fn words(&self) -> Vec<(Do, &'static str)> {
         let l = self.load.borrow();
         let Some(l) = &*l else {
-            return vec![(Do::Close, "Close")];
+            let mut v = vec![(Do::Close, "Close")];
+            v.extend(self.last.as_ref().map(|_| (Do::Last, "Show my last download")));
+            return v;
         };
         match &l.is {
             // The bright one starts nothing.
@@ -385,7 +412,7 @@ impl Card {
     }
     fn tall(&self) -> f32 {
         match &*self.load.borrow() {
-            None => 148.0,
+            None => 178.0,
             Some(l) => match l.is {
                 Is::Choosing => 164.0 + l.rows().len() as f32 * ROW,
                 Is::Looking | Is::Updating => 128.0,
@@ -456,6 +483,10 @@ impl Sheet for Card {
                 crate::apps::show_in_folder(&f.to_string_lossy());
                 vec![Want::Gone]
             }
+            Do::Last => {
+                crate::apps::show_in_folder(self.last.as_deref().unwrap_or_default());
+                vec![Want::Gone]
+            }
             Do::Copy => {
                 crate::bits::copy(GET);
                 vec![Want::Close]
@@ -487,7 +518,8 @@ impl Sheet for Card {
         match &*shared.borrow() {
             None => {
                 head("Download");
-                long("Copy a link from YouTube or Instagram, press Win+V and click Download on it. Or paste the link into Start.")
+                long("Copy a link from YouTube or Instagram, press Win+V and click Download on it. Or paste the link into Start.");
+                small("Videos go into Downloaded Videos, in your Videos folder.", 90.0)
             }
             Some(l) => {
                 let dots = ".".repeat((l.since.elapsed().as_millis() / 400 % 4) as usize);
@@ -507,7 +539,7 @@ impl Sheet for Card {
                 match &l.is {
                     Is::Looking => {
                         head(&format!("Looking at the link{dots}"));
-                        small("It takes a few seconds. Keep this open.", 40.0)
+                        small("It takes a few seconds.", 40.0)
                     }
                     Is::Updating => {
                         head(&format!("Updating yt-dlp{dots}"));
@@ -565,7 +597,7 @@ impl Sheet for Card {
                         small(&format!("It is in {}.", all.join(" and ")), 66.0)
                     }
                     Is::Done(..) => {
-                        head("Saved");
+                        head("Downloaded");
                         title(&l.post.title);
                         g.lines(&l.went(), Rect::new(x, r.y + 66.0, w, 40.0), 12.5, 18.0, (DIM, 1.0))
                     }
@@ -650,12 +682,34 @@ mod tests {
                 l.is = pages().remove(n);
                 let mut c = Card::new(Rc::new(RefCell::new(Some(l))));
                 // Show opens Explorer and Copy takes the clipboard.
-                let word = c.words().get(i).map(|w| matches!(w.0, Do::Show | Do::Copy));
+                let word = c.words().get(i).map(|w| matches!(w.0, Do::Show | Do::Copy | Do::Last));
                 if word == Some(false) {
                     assert!(!c.act(&Act::Do(WORD, i)).is_empty(), "page {n}, button {i}")
                 }
             }
         }
+    }
+    #[test]
+    fn small_card() {
+        let mut l = Load::new(Link::find("https://youtu.be/aqz-KE-bpKQ").unwrap(), 0);
+        let says = |l: &Load| l.small().map_or(String::new(), |s| s.0);
+        l.is = Is::Looking;
+        l.line("post\tA film\tMe\t60\t1080\t1\t1080\t1\t1\t0");
+        assert_eq!(says(&l), "Choose the quality");
+        l.line("go\t455\t1000\t32");
+        assert_eq!(says(&l), "Downloading 45%, 0:32 left");
+        // You closed the small one. The end is told all the same.
+        l.quiet = true;
+        l.line("go\t500\t1000\t30");
+        assert!(l.quiet);
+        l.line("bad\tnet");
+        assert!(!l.quiet);
+        assert_eq!(says(&l), "No internet");
+        // Seen once is enough.
+        l.quiet = true;
+        assert_eq!(says(&l), "");
+        l.is = Is::Done("C:\\V\\a.mp4".into(), String::new());
+        assert_eq!(says(&l), "Downloaded: A film");
     }
     #[test]
     fn words_for_files() {

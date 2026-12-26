@@ -179,10 +179,8 @@ impl Desk {
         if !self.more.load.borrow_mut().as_mut().is_some_and(Load::hear) {
             return Ok(());
         }
+        self.load_left()?;
         if self.sees_load() {
-            if let Some(l) = self.more.load.borrow_mut().as_mut() {
-                l.news_due &= l.busy()
-            }
             let first = self.with_sheet(|s| s.first()).flatten();
             if let Some(p) = &mut self.panel {
                 // Another page has other buttons.
@@ -193,38 +191,39 @@ impl Desk {
             self.panel_dirty = true;
             return self.fit_sheet();
         }
-        self.load_left()
+        Ok(())
     }
-    /// The card is closed: what has begun goes on, everything else ends.
+    /// The big card is closed: only Cancel ends a download, and a small card says how far it is. It stays until you have seen the end.
     fn load_left(&mut self) -> Result<()> {
-        if self.more.load.borrow().is_none() || self.sees_load() {
-            return Ok(());
-        }
-        let (busy, end) = {
+        let seen = self.sees_load();
+        // Not over a film or a game, and not over the list of all notifications.
+        let away = self.full || self.with_sheet(|s| s.name() == "Time and notifications") == Some(true);
+        let mut small = None;
+        {
             let mut l = self.more.load.borrow_mut();
-            let l = l.as_mut().unwrap();
-            (l.busy().then(|| std::mem::replace(&mut l.told, true)), l.end())
-        };
-        let key = start::OWN_DOWNLOAD.to_string();
-        match (busy, end) {
-            (Some(true), _) => Ok(()),
-            (Some(false), _) => {
-                let t = "It goes on. Click to see how far it is.";
-                self.own_card(load::NAME, "Downloading".into(), t.into(), key)
+            if let Some(l) = l.as_mut().filter(|_| seen) {
+                l.quiet = l.over()
+            } else {
+                *l = l.take().filter(|l| l.small().is_some());
+                small = l.as_ref().filter(|l| !l.quiet && !away).and_then(Load::small)
             }
-            (None, end) => {
-                let due = self.more.load.borrow_mut().take().is_some_and(|l| l.news_due);
-                match end.filter(|_| due) {
-                    Some((title, text, key)) => {
-                        // The one that says it goes on is not true any more.
-                        if let Some(c) = &mut self.cards {
-                            c.drop_key(start::OWN_DOWNLOAD)
-                        }
-                        self.own_card(load::NAME, title, text, key)
-                    }
-                    None => Ok(()),
-                }
-            }
+        }
+        let new = small.map(|(title, text)| New {
+            id: 0,
+            app: load::NAME.into(),
+            key: start::OWN_DOWNLOAD.into(),
+            title,
+            text,
+            at: 0,
+        });
+        self.one_card(start::OWN_DOWNLOAD, new)
+    }
+    /// The X of the small card. What has not begun ends with it.
+    pub fn load_off(&mut self) {
+        let mut l = self.more.load.borrow_mut();
+        *l = l.take().filter(Load::busy);
+        if let Some(l) = l.as_mut() {
+            l.quiet = true
         }
     }
     pub fn own_card(&mut self, app: &str, title: String, text: String, key: String) -> Result<()> {

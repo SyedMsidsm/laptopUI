@@ -64,14 +64,41 @@ impl Desk {
         self.add_cards(fresh)
     }
     pub fn add_cards(&mut self, fresh: Vec<New>) -> Result<()> {
-        let until = Instant::now() + Duration::from_secs(7);
+        // The one of a download stays until you have seen it.
+        let until = |n: &New| {
+            let s = if n.key == start::OWN_DOWNLOAD { 86_400 } else { 7 };
+            Instant::now() + Duration::from_secs(s)
+        };
         let mut list = self
             .cards
             .take()
             .map_or(vec![], |mut c| std::mem::take(&mut c.list));
-        list.extend(fresh.into_iter().map(|n| (n, until)));
+        list.extend(fresh.into_iter().map(|n| {
+            let t = until(&n);
+            (n, t)
+        }));
         let from = list.len().saturating_sub(3);
         self.show_cards(list.split_off(from))
+    }
+    /// The one card with this key: new, changed, or gone.
+    pub fn one_card(&mut self, key: &str, now: Option<New>) -> Result<()> {
+        let old = (self.cards.as_mut()).and_then(|c| c.list.iter_mut().find(|c| c.0.key == key));
+        match (old, now) {
+            (None, None) => Ok(()),
+            (None, Some(n)) => self.add_cards(vec![n]),
+            (Some(c), Some(n)) => {
+                if c.0 != n {
+                    c.0 = n;
+                    self.cards.as_mut().unwrap().dirty = true
+                }
+                Ok(())
+            }
+            (Some(_), None) => {
+                let mut list = std::mem::take(&mut self.cards.as_mut().unwrap().list);
+                list.retain(|c| c.0.key != key);
+                self.show_cards(list)
+            }
+        }
     }
     fn show_cards(&mut self, list: Vec<(New, Instant)>) -> Result<()> {
         self.cards = None;
@@ -121,6 +148,7 @@ impl Desk {
         if self.hover.as_ref().is_some_and(|h| h.0 == id) {
             c.list
                 .iter_mut()
+                .filter(|c| c.1 <= now)
                 .for_each(|c| c.1 = now + Duration::from_secs(3));
             return Ok(());
         }
@@ -202,10 +230,15 @@ impl Desk {
                             self.show_cards(list)?;
                             return self.look_into(&n.key).map(|_| None);
                         }
-                        if *what == 1 && n.key == start::OWN_DOWNLOAD {
+                        if n.key == start::OWN_DOWNLOAD {
                             self.hover = None;
                             self.show_cards(list)?;
-                            return self.show_load().map(|_| None);
+                            if *what == 1 {
+                                self.show_load()?
+                            } else {
+                                self.load_off()
+                            }
+                            return Ok(None);
                         }
                         if *what == 1 && n.id == 0 && n.key.contains(":\\") {
                             apps::open(Path::new(&n.key))
@@ -223,11 +256,6 @@ impl Desk {
             c.dirty = true
         }
         Ok(None)
-    }
-}
-impl Cards {
-    pub fn drop_key(&mut self, key: &str) {
-        self.list.retain(|c| c.0.key != key)
     }
 }
 impl Drop for Cards {

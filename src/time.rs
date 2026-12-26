@@ -358,6 +358,9 @@ pub fn card(p: &mut Page, kit: &Kit, b: Rect, n: &crate::notify::New, open: Act,
     if n.key.is_empty() {
         g.ring(i.x + 11.0, i.y + 11.0, 8.0, 2.4, (INK, 1.0));
         g.dot(i.x + 17.0, i.y + 17.0, 3.0, (GREEN, 1.0))
+    } else if crate::start::own(&n.key) {
+        let (x, y) = i.mid();
+        crate::start::own_icon(g, &n.key, x, y, i.w, INK, GREEN)
     } else {
         // Quanta's own cards show a drive or a file.
         let file = n.id == 0 && n.key.contains(":\\");

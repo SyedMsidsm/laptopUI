@@ -384,6 +384,11 @@ fn end_others() {
         thread::sleep(Duration::from_millis(50))
     }
 }
+/// The laptop does not go to sleep while it downloads, but it may while you choose.
+fn awake(on: bool) {
+    let how = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+    unsafe { SetThreadExecutionState(how) };
+}
 fn runs(id: u32) -> bool {
     unsafe {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).is_ok_and(|h| {
@@ -416,8 +421,6 @@ pub fn helper(url: &str) {
                 JOB.store(h.0 as isize, SeqCst)
             }
         }
-        // The laptop stays awake until it is done.
-        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
     }
     let all = safety::mine().join("fetch");
     let work = all.join(std::process::id().to_string());
@@ -445,6 +448,7 @@ pub fn helper(url: &str) {
     });
     let (mut how, mut fresh) = (None, false);
     while let Err(e) = go(&link, &work, &mut how, &asked) {
+        awake(false);
         say(&format!("bad\t{}", if e == "old" && fresh { "odd" } else { e }));
         let Ok(l) = asked.recv() else { return };
         if l == "update" {
@@ -500,6 +504,7 @@ fn go(link: &Link, work: &Path, how: &mut Option<String>, asked: &Receiver<Strin
             say("go\t0\t0\t0")
         }
     }
+    awake(true);
     let how = how.as_deref().unwrap_or("");
     let (what, size) = match how {
         "sound" => (
