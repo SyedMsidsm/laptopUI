@@ -253,7 +253,7 @@ All three rounds are built. The numbers are in [quanta-design.md](quanta-design.
 1. The bar of the screenshot (Win+Shift+S or Print) has "Photo" and "Video". For both you drag an area, click a window, or take everything. A window is filmed where it stands. It is not followed.
 2. Two switches: laptop sound (on at first) and microphone (off at first). Quanta remembers them.
 3. A small bar shows the time, Pause and Stop. You can move it, and it is not in the film.
-4. The film is an MP4 in your Videos folder: 30 pictures a second, H.264, written by the graphics chip.
+4. The film is an MP4 in Videos, in the folder Captures: 30 pictures a second, H.264, written by the graphics chip.
 5. A helper program of its own records. When Quanta ends in the middle, the film is still saved. When the laptop loses power in the middle, it is not.
 6. With Bluetooth headphones Windows says when you *hear* a sound, a quarter of a second late. The film takes that away: sound and picture were 7 thousandths of a second apart.
 7. While you record, the helper needs about 50 MB of its own.

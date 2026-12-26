@@ -56,10 +56,20 @@ mod voice;
 mod watch;
 mod weather;
 mod words;
-use windows::Win32::{System::Ole::OleInitialize, UI::HiDpi::*};
+use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    System::{Ole::OleInitialize, Threading::GetCurrentThreadId},
+    UI::{HiDpi::*, WindowsAndMessaging::*},
+};
 
 fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    // Until a new program gets its first message, Windows shows the busy pointer, up to five seconds. The helpers get no others.
+    unsafe {
+        if PostThreadMessageW(GetCurrentThreadId(), WM_NULL, WPARAM(0), LPARAM(0)).is_ok() {
+            let _ = GetMessageW(&mut MSG::default(), None, 0, 0);
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let id = args.get(1).and_then(|a| a.parse().ok());
     match (args.first().map(String::as_str), id) {

@@ -594,7 +594,7 @@ impl Desk {
             .unwrap_or(self.monitors[0]);
         let hears = (self.set.sound, self.set.mic);
         let tell = self.strip.hwnd.0 as isize;
-        self.more.film = shot::folder(&windows::Win32::UI::Shell::FOLDERID_Videos)
+        self.more.film = shot::folder(&windows::Win32::UI::Shell::FOLDERID_AppCaptures)
             .and_then(|d| shot::free(&d, name, "mp4"))
             .and_then(|f| Film::start(&self.g, r, &on, hears, f, tell, ui::NEWS).ok());
         if self.more.film.is_none() {
@@ -606,7 +606,7 @@ impl Desk {
         let (title, text) = match how {
             "done" => (
                 "Recording saved",
-                "It is in your Videos folder. Click to open it.",
+                "It is in Videos, in the folder Captures. Click to open it.",
             ),
             "cut" => (
                 "Recording stopped early",
