@@ -145,6 +145,8 @@ pub enum Act {
     EveryPage,
     Make,
     Open,
+    /// One of your games on the desktop.
+    Play(usize),
     /// The line at the foot of the strip: all windows away, or back.
     Bare,
     /// For the smaller panels in sheet.rs: which list, and which one in it.

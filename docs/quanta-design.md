@@ -6,7 +6,7 @@ How it looks is already agreed: the "Quanta design" page, with copies in `design
 
 ## 1. What it is
 
-A calm space desktop for your Windows laptop: moving stars, a small watch, one strip on the left, and your own Start, folders, clipboard, teleprompter, task manager, converter, pointer and downloads.
+A calm space desktop for your Windows laptop: moving stars, a clock with the weather and your games, one strip on the left, and your own Start, folders, clipboard, teleprompter, task manager, converter, pointer and downloads.
 
 **These must always be true:**
 
@@ -30,7 +30,7 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 
 | Role | When it runs | What it does |
 | --- | --- | --- |
-| Desktop | Always | Stars, watch, strip, keys, all panels. Saves the clipboard and the task history |
+| Desktop | Always | Stars, clock, games, strip, keys, all panels. Saves the clipboard and the task history |
 | Guard | Always, tiny | Waits. If the desktop role dies, it brings back the taskbar and pointers |
 | Worker | Only during a job | Converts files, follows your voice, downloads |
 | Admin | Only when needed | Two fixed jobs: end parts of Windows, measure network per app |
@@ -43,7 +43,7 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 
 | Piece | How |
 | --- | --- |
-| Stars and watch | Our own window at the very back, over the desktop icons. Your icons and wallpaper are not touched. Every other screen gets stars, and since step 8 a strip with its own windows and the time |
+| Stars, clock and games | Our own window at the very back, over the desktop icons. Your icons and wallpaper are not touched. Every other screen gets stars, and since step 8 a strip with its own windows and the time |
 | Strip | The Windows taskbar is hidden and hidden again when Windows shows it. The old state is saved first |
 | Start search | A list of all file names on disk, read only while Start is open. Text inside documents comes from Windows' own search |
 | Folders | A small list of groups. New files on the desktop show up by themselves |
@@ -53,7 +53,8 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 | Converter | Rust libraries for PDF, pictures, text and EPUB. Office files to PDF use your installed Office. Without Office, those choices do not show. Video and sound use the parts that Windows already has, and the graphics chip |
 | Downloads | yt-dlp and FFmpeg, which have to be on the laptop already. They run only during a download, with their own settings switched off. Photos of Instagram are fetched by Quanta itself |
 | Pointer | Given to Windows for this session only, so it costs almost nothing while running and Windows' own settings never change |
-| Weather | Open-Meteo: free for non-commercial use, no account, and it must be named in the app |
+| Weather | Open-Meteo: free for non-commercial use, no account, and it must be named in the app. One question gives the weather now, five days, sunrise and sunset |
+| Games | Steam's own files on this laptop, no login: hours from `localconfig.vdf`, names and pictures from its cache. Other games are the ones Windows' Game Bar knows. Quanta counts their minutes itself, while their window is in front |
 
 ## 4. Risky parts: tested first
 
@@ -471,3 +472,14 @@ They were missing when this doc was first written. Both are now on the design pa
 3. Wallpaper Engine must be off while Quanta runs. Quanta tells you, and does not close it by itself.
 4. Only libraries with free licences (MIT, Apache, BSD, MPL). No code is copied from Argus, Zebar or lite-wallpaper.
 5. If the 80 MB goal is missed in a step, I stop and show you what costs the most, before going on.
+
+## Clock and games (28 December 2026)
+
+They replace the Roman watch. Both cards stand at the top right of the main screen, small, so that most of it stays free for the stars.
+
+1. **Clock:** time, date, weather now, the way of the sun (a green dot) or the moon (a green crescent), sunrise and sunset, and four days. Focus time stands beside the date. Without a city there is only the time and a line that opens Settings.
+2. **Games:** the three with the most hours. Point at one and it says "Play". One that is no longer on the laptop says "Open in Steam", which opens its page there.
+3. Tools and other things that Steam lists but that are not games are left out.
+4. The cards are drawn into one picture, and again only when something on them changes, so the moving stars cost no more than before.
+
+Limits: hours of games outside Steam count from the day this version runs. Minecraft counts as one game, because it runs inside Java.

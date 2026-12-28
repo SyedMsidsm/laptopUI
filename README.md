@@ -2,7 +2,7 @@
 
 # Quanta
 
-A calm, light space desktop for Windows 11: moving stars, a small watch, and one thin strip on the left in place of the taskbar. One program, written in Rust, with no web technology and no ready-made UI kit.
+A calm, light space desktop for Windows 11: moving stars, a clock with the weather, the games you play most, and one thin strip on the left in place of the taskbar. One program, written in Rust, with no web technology and no ready-made UI kit.
 
 > **Early and personal.** Quanta was built for one laptop (Windows 11, build 26200, one 1080p screen). It hides the Windows taskbar while it runs and brings it back when it ends. Try it on a computer where a surprise is no problem.
 
@@ -39,7 +39,7 @@ Turn it off, and the Windows taskbar comes back:
 ## What stays the same
 
 - **Your files stay yours.** Delete means Recycle Bin, and the converter always makes a new file.
-- **Private.** There is no account and nothing is measured. The weather comes from [Open-Meteo](https://open-meteo.com), and only the place of the city you chose is sent. A download goes to YouTube or Instagram, only when you click it, without your login. "Search the web" opens your own browser.
+- **Private.** There is no account and nothing is measured. The weather comes from [Open-Meteo](https://open-meteo.com), and only the place of the city you chose is sent. The hours of your games are read from Steam's own file on your laptop, and stay there. A download goes to YouTube or Instagram, only when you click it, without your login. "Search the web" opens your own browser.
 - **Safe to stop.** A second small process waits. If the desktop crashes, it puts the taskbar, the keys and the pointers back.
 
 ## Good to know

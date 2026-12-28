@@ -7,6 +7,7 @@ use crate::{
     cursor::{self, Look},
     find::{self, Docs},
     folders::{self, Folders},
+    games::Games,
     gfx::*,
     keys, names,
     notify::Mail,
@@ -19,6 +20,7 @@ use crate::{
     ring::{By, Out, Ring, Shake},
     safety,
     setup::{self, Settings},
+    side,
     skin,
     sky::{self, Sky, Stars},
     spot::{self, Spot},
@@ -184,6 +186,11 @@ struct Desk {
     warn: bool,
     weather: Weather,
     now: Option<(weather::Now, Instant)>,
+    games: Games,
+    /// The game you started, until its window is there.
+    starts: Option<(usize, Instant)>,
+    /// The cards on the desktop changed. With still stars nothing else draws them soon.
+    side_new: bool,
     sky_at: Option<Instant>,
     /// Where the keyboard is on the strip.
     walk: Option<Act>,
@@ -625,6 +632,9 @@ impl Desk {
                 warn: wall && set.met,
                 weather: Weather::new(to, ui::NEWS),
                 now: None,
+                games: Games::new(to, ui::NEWS),
+                starts: None,
+                side_new: false,
                 sky_at: set.city.as_ref().map(|_| now),
                 walk: None,
                 tip_at: None,
@@ -776,6 +786,7 @@ impl Desk {
             put(HWND_BOTTOM)
         }
         self.raised = bare;
+        self.games.look(front, &self.entries);
         for (i, (m, _)) in self.monitors.iter().enumerate() {
             self.seen[i] = bare || !covered(m, &rects)
         }
@@ -1151,6 +1162,14 @@ impl Desk {
         if self.awake && due(&mut self.sky_at) {
             self.look_up()
         }
+        if self.awake && self.beat % 600 == 0 {
+            self.games.count()
+        }
+        if self.starts.is_some_and(|s| s.1.elapsed().as_secs() >= 6) {
+            self.starts = None;
+            self.side_new = true
+        }
+        self.side_new |= self.still && self.beat % 5 == 0 && sky::clock().2 < 5.1;
         // Muted somewhere else than on the strip.
         if self.beat % 2 == 0 && self.prompter.as_ref().is_some_and(|p| p.p.live()) {
             self.listen()
@@ -1198,6 +1217,7 @@ impl Desk {
     }
     fn weather_news(&mut self) {
         while let Ok(n) = self.weather.news.try_recv() {
+            self.side_new = true;
             self.dirty = true;
             self.panel_dirty = true;
             match n {
@@ -1581,6 +1601,8 @@ impl Desk {
                 self.hover = now;
                 self.touch(h);
                 self.face();
+                // The cards on the desktop have no names to show and no part in a panel.
+                let hit = hit.filter(|_| !self.skies.iter().any(|s| s.surface.hwnd.0 as isize == h));
                 if matches!(
                     &self.panel,
                     Some(Panel {
@@ -1917,6 +1939,7 @@ impl Desk {
                 }
                 self.found();
                 self.weather_news();
+                self.side_new |= self.games.collect(&self.g);
                 self.mail_news()?;
                 self.files_news()?;
                 self.film_news()?;
@@ -1979,7 +2002,8 @@ impl Desk {
         if h == self.strip.hwnd.0 as isize {
             self.dirty = true
         } else {
-            self.panel_dirty = true
+            self.panel_dirty = true;
+            self.side_new = true
         }
     }
     /// The mouse came to something on the strip: its name, and after a moment its windows.
@@ -2086,6 +2110,19 @@ impl Desk {
             self.peek_at = None
         }
         match &act {
+            Act::Play(i) => {
+                // A second click while it starts would start it twice.
+                if self.starts.is_none() {
+                    self.games.play(*i, &self.entries);
+                    self.starts = Some((*i, Instant::now()));
+                    self.side_new = true
+                }
+            }
+            // From the desktop, where no panel is open yet.
+            Act::Gear if self.with_quick(|_, _| ()).is_none() => {
+                self.show_quick()?;
+                return self.act_quick(Act::Gear);
+            }
             Act::Start => {
                 let was = self.with_start(|_, _, _| ()).is_some();
                 self.close();
@@ -4229,14 +4266,38 @@ impl Desk {
         self.draw_prompter()?;
         self.draw_ring()?;
         if self.starry() && self.drawn.elapsed().as_millis() >= 32
-            || self.still && self.awake && self.beat % 60 == 0 && self.drawn.elapsed().as_secs() > 1
+            || self.still
+                && self.awake
+                && (self.side_new || self.beat % 60 == 0 && self.drawn.elapsed().as_secs() > 1)
         {
             self.drift += self.drawn.elapsed().as_secs_f32().min(0.1);
             self.drawn = Instant::now();
-            let focus = self.mail.look().left().map(|l| l.0);
+            self.side_new = false;
+            let main = self.skies.first().map(|s| s.surface.hwnd.0 as isize);
+            let facts = side::Facts {
+                now: self.now.as_ref().map(|n| n.0),
+                city: self.set.city.is_some(),
+                focus: self.mail.look().left(),
+                games: &self.games,
+                hover: (self.hover.as_ref())
+                    .filter(|h| Some(h.0) == main)
+                    .map(|h| h.1.clone()),
+                starts: self.starts.map(|s| s.0),
+            };
             for (i, s) in self.skies.iter_mut().enumerate() {
                 if self.seen[i] {
-                    s.draw(&self.g, self.drift, self.still, focus)?
+                    s.draw(&self.g, self.drift, self.still, Some(&facts))?;
+                    if let Some(items) = s.side.as_mut().and_then(|s| s.items.take()) {
+                        ui::show(
+                            s.surface.hwnd,
+                            View {
+                                name: "Quanta".into(),
+                                items,
+                                scale: s.surface.scale,
+                                focus: None,
+                            },
+                        )
+                    }
                 }
             }
             if self.shown && !self.open {
