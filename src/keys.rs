@@ -40,6 +40,11 @@ pub const LOUD: usize = 24;
 pub const LESS: usize = 25;
 pub const MUTE: usize = 26;
 pub const SCREENS: usize = 27;
+/// The window "Quanta voice" changed something.
+pub const TUNED: usize = 29;
+/// Win+Q goes down: Quanta listens. And it goes up again.
+pub const TALK: usize = 15;
+pub const HUSH: usize = 28;
 /// Win+1 to 9 and 0, and the same with Shift.
 pub const NUMBER: usize = 30;
 pub const AGAIN: usize = 40;
@@ -56,6 +61,8 @@ static MESSAGE: AtomicIsize = AtomicIsize::new(0);
 pub static PANEL: AtomicBool = AtomicBool::new(false);
 /// While you carry something into another program. Esc turns it off, and that stops the drag.
 pub static CARRY: AtomicBool = AtomicBool::new(false);
+/// The letter you hold with the Windows key to talk.
+pub static LETTER: AtomicU8 = AtomicU8::new(b'Q');
 static ALONE: AtomicBool = AtomicBool::new(false);
 static EATEN: AtomicBool = AtomicBool::new(false);
 /// Keys that went down here. Windows must not hear them go up either.
@@ -99,6 +106,10 @@ fn tell(what: usize) {
         )
     };
 }
+/// You hold the Windows key now. What Quanta types for you would mean something else.
+pub fn held() -> bool {
+    down(VK_LWIN) || down(VK_RWIN)
+}
 /// Windows never sees the keys taken here, so without this it would think that the Windows key or Alt was pressed alone.
 pub fn dummy() {
     let both = [input(DUMMY, false), input(DUMMY, true)];
@@ -134,8 +145,13 @@ fn meant(k: VIRTUAL_KEY, win: bool, shift: bool, more: bool, full: bool) -> Opti
         (true, false, VK_N) => TIME,
         (true, false, VK_A) => QUICK,
         (true, false, VK_P) => SCREENS,
+        (true, false, VIRTUAL_KEY(c)) if c == LETTER.load(SeqCst) as u16 => TALK,
         _ => return None,
     })
+}
+/// Can you talk with this letter? Windows or Quanta already uses the others.
+pub fn free(c: char) -> bool {
+    matches!(c, 'B' | 'C' | 'F' | 'J' | 'O' | 'Q' | 'W' | 'Y')
 }
 /// Alt+Tab. True: this key belongs to it.
 fn flip(k: VIRTUAL_KEY, up: bool) -> bool {
@@ -198,6 +214,9 @@ fn key(k: VIRTUAL_KEY, up: bool) -> bool {
     }
     let taken = &TAKEN[k.0 as usize & 255];
     if up && taken.swap(false, SeqCst) {
+        if k.0 == LETTER.load(SeqCst) as u16 {
+            tell(HUSH)
+        }
         return true;
     }
     if flip(k, up) {
@@ -283,6 +302,7 @@ mod tests {
         assert_eq!((win(VK_1, false), win(VK_0, false)), (Some(30), Some(39)));
         assert_eq!(win(VK_9, true), Some(48));
         assert_eq!((win(VK_S, true), win(VK_S, false)), (Some(SHOT), None));
+        assert_eq!((win(VK_Q, false), win(VK_Q, true)), (Some(TALK), None));
         // Without the Windows key a letter is a letter, and a game keeps its keys.
         assert_eq!(meant(VK_R, false, false, false, false), None);
         assert_eq!(meant(VK_R, true, false, false, true), None);

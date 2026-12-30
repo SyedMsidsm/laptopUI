@@ -1,4 +1,4 @@
-//! The clipboard bar: it drops from the middle of the top edge, and everything you copied hangs in one row.
+//! The tools in the notch: they grow out of the pill at the top. The first tab is the clipboard, where everything you copied hangs in one row. The timer and the recorder are drawn in notch.rs.
 use crate::{
     bits::{Area, BIN, Menu, Note, Shelf, Text},
     clips::{self, Clip, Clips, Thing},
@@ -6,6 +6,9 @@ use crate::{
     find,
     gfx::*,
     keys,
+    notch::{self, Glide, Sees, Tab},
+    record::Film,
+    tasks,
     ui::*,
 };
 use std::{
@@ -25,11 +28,11 @@ use windows::{
     core::*,
 };
 
-pub const WIDE: f32 = 1040.0;
+pub const WIDE: f32 = 960.0;
 pub const TALL: f32 = 194.0;
 /// The window is higher, so a menu fits under the row.
 pub const ROOM: f32 = 434.0;
-const HEAD: f32 = 54.0;
+const HEAD: f32 = notch::HEAD;
 pub const W: f32 = 176.0;
 pub const H: f32 = 126.0;
 const EDIT: f32 = 360.0;
@@ -68,6 +71,8 @@ pub enum Carry {
     Move,
     /// Below the bar: into another program.
     Out(u64),
+    /// A file from the shelf, by its place there.
+    File(usize),
 }
 #[derive(PartialEq)]
 pub enum Landed {
@@ -78,7 +83,29 @@ pub enum Landed {
     Home(f32, f32),
 }
 pub struct Bar {
+    /// Which of the tools you see, and since when.
+    pub page: Tab,
+    turned: Instant,
+    /// How big it is: it grows out of the pill, and goes back into it.
+    pub size: Glide,
+    /// What a film would show.
+    pub what: usize,
+    /// A tool you chose with the keyboard, for desk.rs, and a slider you moved with it.
+    pub ask: Option<Act>,
+    pub push: Option<(Act, i32)>,
+    /// The reminder you type, and why it is none yet.
+    pub due: Text,
+    pub bad: &'static str,
+    /// You hold files over it.
+    pub hang: bool,
+    /// The file you pressed on the shelf, and where.
+    grab: Option<(usize, f32, f32)>,
+    /// The mouse was on it since it changed its size. Before that, leaving means nothing.
+    was: bool,
     find: Text,
+    /// Where the search stands, from the corner of the bar.
+    field: Rect,
+    /// The group of clips you see.
     tab: u32,
     /// The clips you see, and what they were chosen by.
     list: Vec<u64>,
@@ -119,12 +146,22 @@ fn link(c: &Clip) -> Option<Link> {
 fn soon(ms: u64) -> Option<Instant> {
     Some(Instant::now() + Duration::from_millis(ms))
 }
-fn field() -> Rect {
-    Rect::new(57.0, 11.0, 156.0, 32.0)
-}
 impl Bar {
-    pub fn new(touch: bool, clips: &mut Clips) -> Bar {
+    /// `from`: how big the pill is that it grows out of.
+    pub fn new(touch: bool, from: (f32, f32), clips: &mut Clips) -> Bar {
         let mut b = Bar {
+            page: Tab::Clips,
+            turned: Instant::now(),
+            size: Glide::at(from),
+            what: 0,
+            ask: None,
+            push: None,
+            due: Text::empty(200),
+            bad: "",
+            hang: false,
+            grab: None,
+            was: true,
+            field: Rect::default(),
             find: Text::empty(200),
             tab: 0,
             list: vec![],
@@ -168,6 +205,27 @@ impl Bar {
             self.by = Some(by);
         }
     }
+    /// Another tool.
+    pub fn turn(&mut self, to: Tab, clips: &mut Clips) {
+        if self.page == to {
+            return;
+        }
+        self.keep(clips);
+        self.menu = None;
+        self.chosen = None;
+        self.page = to;
+        self.turned = Instant::now();
+        self.sel = Some(to.act());
+        // A smaller tool may shrink away from under the mouse.
+        self.was = false;
+        self.out_at = None
+    }
+    /// Files hang over it, or not any more. Then it stays a moment, so you see them.
+    pub fn hangs(&mut self, on: bool) {
+        self.hang = on;
+        self.was = true;
+        self.out_at = if on { None } else { soon(1600) }
+    }
     pub fn news(&mut self, clips: &mut Clips) {
         if let Some(t) = clips.trouble.take() {
             self.note = Note::new(t, false)
@@ -183,11 +241,13 @@ impl Bar {
             || self.naming.is_some()
             || self.chosen.is_some()
             || self.drag.as_ref().is_some_and(|d| d.live)
-            || !self.find.s.is_empty()
+            || self.page == Tab::Clips && !self.find.s.is_empty()
+            || self.page == Tab::Time && !self.due.s.is_empty()
+            || self.hang
     }
     /// It needs the keyboard.
     pub fn types(&self) -> bool {
-        self.stays() && self.drag.is_none() || self.sel == Some(Act::Search)
+        self.stays() && self.drag.is_none() && !self.hang || matches!(self.sel, Some(Act::Search | notch::FIELD))
     }
     /// The mouse is on it, or left it.
     pub fn mouse(&mut self, on: bool) {
@@ -195,13 +255,16 @@ impl Bar {
             return;
         }
         if on {
+            self.was = true;
             self.out_at = None
         } else if self.touch && !self.stays() && self.out_at.is_none() {
-            self.out_at = soon(300)
+            self.out_at = soon(if self.was { 350 } else { 3000 })
         }
     }
     pub fn moving(&self) -> bool {
-        self.menu.as_ref().is_some_and(Menu::moving)
+        self.size.moving()
+            || self.turned.elapsed().as_millis() < 160
+            || self.menu.as_ref().is_some_and(Menu::moving)
     }
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
@@ -211,6 +274,7 @@ impl Bar {
             (Some(e), _) => Some(e.1.t.blink()),
             (_, Some(n)) => Some(n.1.blink()),
             _ if self.sel == Some(Act::Search) => Some(self.find.blink()),
+            _ if self.sel == Some(notch::FIELD) => Some(self.due.blink()),
             _ => None,
         };
         [blink, self.note.as_ref().map(|n| n.until), self.out_at]
@@ -420,6 +484,9 @@ impl Bar {
         self.menu = Some(m)
     }
     pub fn menu_for(&mut self, a: Act, x: f32, y: f32, clips: &mut Clips, room: Rect) {
+        if self.page != Tab::Clips {
+            return;
+        }
         self.keep_name(clips);
         let s = |t: &str| t.to_string();
         let (rows, line) = match a {
@@ -484,10 +551,15 @@ impl Bar {
         match (&act, hit) {
             (Some(Act::Search), _) => {
                 self.sel = act.clone();
-                let mut f = field();
+                let mut f = self.field;
                 f.x += r.x;
                 self.find.press(g, f, 13.0, 400, x)
             }
+            (Some(notch::FIELD), Some(i)) => {
+                self.sel = act.clone();
+                self.due.press(g, notch::field(i.r), 13.5, 400, x)
+            }
+            (Some(a), _) if let Some(notch::Press::File(i)) = notch::meaning(a) => self.grab = Some((i, x, y)),
             (Some(Act::Naming), Some(i)) => {
                 if let Some((_, t)) = &mut self.naming {
                     t.press(g, inside(i.r), 13.0, 400, x)
@@ -513,6 +585,13 @@ impl Bar {
     }
     /// The mouse moves while a button is down.
     pub fn drag(&mut self, g: &Gfx, x: f32, y: f32, hit: Option<&Item>, r: Rect) -> Carry {
+        if let Some((i, fx, fy)) = self.grab {
+            if (x - fx).hypot(y - fy) < 6.0 {
+                return Carry::No;
+            }
+            self.grab = None;
+            return Carry::File(i);
+        }
         let t = self.at(r, |i| *i == Act::Area);
         if let Some((_, a)) = &mut self.edit {
             if a.press(g, x - t.0, y - t.1, true) {
@@ -541,6 +620,7 @@ impl Bar {
     }
     /// Let go.
     pub fn drop(&mut self, clips: &mut Clips, r: Rect) -> Landed {
+        self.grab = None;
         if let Some((_, a)) = &mut self.edit {
             a.let_go()
         }
@@ -569,7 +649,7 @@ impl Bar {
         self.drag.take_if(|d| d.live).is_some()
     }
     pub fn wheel(&mut self, d: f32, x: f32, y: f32) {
-        if self.menu.is_some() {
+        if self.menu.is_some() || self.page != Tab::Clips {
             return;
         }
         if let Some((_, a)) = &mut self.edit {
@@ -599,11 +679,23 @@ impl Bar {
             self.find = Text::empty(200);
             return true;
         }
+        if self.page == Tab::Time && !self.due.s.is_empty() {
+            self.due = Text::empty(200);
+            self.bad = "";
+            return true;
+        }
         self.chosen.take().is_some()
     }
     pub fn char(&mut self, c: char) {
         let t = c.to_string();
-        if self.menu.is_some() || self.just.is_some() {
+        if self.page == Tab::Time && self.just.is_none() {
+            // Space presses the button you are on.
+            if self.sel == Some(notch::FIELD) || c != ' ' {
+                self.sel = Some(notch::FIELD);
+                self.bad = "";
+                self.due.put(&t)
+            }
+        } else if self.menu.is_some() || self.just.is_some() || self.page != Tab::Clips {
         } else if let Some((_, a)) = &mut self.edit {
             a.put(&t, true)
         } else if let Some((_, n)) = &mut self.naming {
@@ -646,9 +738,40 @@ impl Bar {
             }
             return;
         }
+        let sel = self.sel.clone();
+        if self.page == Tab::Time && sel == Some(notch::FIELD) && !matches!(k, VK_TAB | VK_UP | VK_DOWN) {
+            if k == VK_RETURN {
+                self.ask = Some(notch::ADD)
+            } else if k != VK_SPACE {
+                self.bad = "";
+                self.due.key(k, extra);
+            }
+            return;
+        }
+        if let (Some(a @ (Act::Volume | Act::Loud(_))), VK_LEFT | VK_RIGHT) = (&sel, k) {
+            self.push = Some((a.clone(), if k == VK_LEFT { -2 } else { 2 }));
+            return;
+        }
+        if matches!(k, VK_RETURN | VK_SPACE) && !matches!(sel, None | Some(Act::Search)) {
+            self.ask = sel.clone().filter(|a| notch::meaning(a).is_some() || Film::knows(a));
+            if self.ask.is_some() {
+                return;
+            }
+        }
+        if self.page != Tab::Clips {
+            let by = match k {
+                VK_TAB if extra => -1,
+                VK_LEFT | VK_UP => -1,
+                VK_TAB | VK_RIGHT | VK_DOWN => 1,
+                _ => return,
+            };
+            let i = self.spots.iter().position(|s| Some(&s.0) == sel.as_ref());
+            let to = i.map_or(0, |i| (i as i32 + by).rem_euclid(self.spots.len() as i32) as usize);
+            self.sel = self.spots.get(to).map(|s| s.0.clone());
+            return;
+        }
         self.fill(clips);
         let first = self.list.first().map(|i| Act::Clip(*i));
-        let sel = self.sel.clone();
         if k == VK_TAB {
             let mut all = vec![Act::Search, Act::Tab(0)];
             all.extend(clips.groups.iter().map(|g| Act::Tab(g.0)));
@@ -665,6 +788,8 @@ impl Bar {
                 Some(Act::Clip(_)) => sel.clone(),
                 _ => first,
             });
+            all.push(notch::TALK);
+            all.extend(notch::TABS.map(Tab::act));
             let i = all.iter().position(|a| Some(a) == sel.as_ref());
             let to = i.map_or(0, |i| i as i32 + if extra { -1 } else { 1 });
             self.sel = Some(all[to.rem_euclid(all.len() as i32) as usize].clone());
@@ -742,18 +867,27 @@ impl Bar {
     }
 
     // ---- Drawing
-    pub fn paint(&mut self, p: &mut Page, clips: &Clips, shelf: &Shelf, r: Rect, keys: bool) {
+    /// `r`: where it will be when it is as big as it gets. `gone`: how far it is on its way back into the pill.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&mut self, p: &mut Page, clips: &Clips, shelf: &Shelf, r: Rect, keys: bool, sees: &Sees, gone: f32) {
         self.fill(clips);
         self.spots.clear();
-        let g = p.g;
-        // Only the lower corners are round: the upper ones hang above the screen.
-        g.panel(
-            Rect::new(r.x, r.y - 30.0, r.w, r.h + 30.0),
-            20.0,
-            crate::sky::light(),
-        );
-        self.head(p, clips, r);
-        self.row(p, clips, shelf, r, keys);
+        let (g, (w, h)) = (p.g, self.size.now());
+        let seen = notch::fades(self.turned, p.flow.still) * (1.0 - gone);
+        notch::body(g, Rect::new(r.mid().0 - w / 2.0, r.y, w, h), || {
+            g.fade(seen, || {
+                let x = notch::head(p, self.page, r);
+                if self.page == Tab::Clips {
+                    self.spots.extend(p.items.iter().map(|i| (i.act.clone(), i.r)));
+                    self.head(p, clips, r, x);
+                    self.row(p, clips, shelf, r, keys)
+                } else {
+                    let on = self.sel == Some(notch::FIELD);
+                    notch::page(p, self.page, sees, (&self.due, on, self.bad), self.hang, r);
+                    self.spots.extend(p.items.iter().map(|i| (i.act.clone(), i.r)))
+                }
+            })
+        });
         if let Some(m) = &self.menu {
             m.paint(p, LIT)
         }
@@ -806,23 +940,12 @@ impl Bar {
         g.text(t, spot, 13.0, thick, Align::Left, (c, 1.0));
         b.x - 4.0
     }
-    fn head(&mut self, p: &mut Page, clips: &Clips, r: Rect) {
+    fn head(&mut self, p: &mut Page, clips: &Clips, r: Rect, from: f32) {
         let g = p.g;
         let (x, y) = (r.x, r.y);
-        g.at(18.0 / 22.0, x + 25.0, y + 18.0, || {
-            g.icon(
-                "M12.4 15.87A7 7 0 1 1 15.87 12.4",
-                10.0,
-                10.0,
-                20.0,
-                2.0,
-                (REST, 1.0),
-                false,
-            );
-            g.dot(16.4, 16.4, 2.6, (GREEN, 1.0))
-        });
-        let mut f = field();
-        f.x += x;
+        g.fill(Rect::new(from + 8.0, y + 17.0, 1.0, 20.0), (WHITE, 0.14));
+        let f = Rect::new(from + 19.0, y + 11.0, 130.0, 32.0);
+        self.field = Rect::new(f.x - x, f.y - y, f.w, f.h);
         p.item(Act::Search, f, "Search your clipboard", Kind::Text);
         self.spots.push((Act::Search, f));
         if self.find.s.is_empty() {
@@ -883,7 +1006,8 @@ impl Bar {
             end -= w + 8.0
         }
         // The groups take what is left.
-        let view = Rect::new(x + 225.0, y, end - x - 229.0, HEAD);
+        let left = f.x + f.w + 8.0;
+        let view = Rect::new(left, y, end - left - 4.0, HEAD);
         let mut all: Vec<(Act, String, f32)> = [(0, "All".to_string())]
             .iter()
             .chain(&clips.groups)
@@ -1207,6 +1331,44 @@ impl Bar {
         )
     }
 }
+// ---- Files dragged onto the notch
+/// Lets you put files on the shelf. It only reads their names and never moves them.
+#[implement(IDropTarget)]
+struct Door;
+pub fn door() -> IDropTarget {
+    Door.into()
+}
+pub fn open_door(h: HWND) {
+    let _ = unsafe { RegisterDragDrop(h, &door()) };
+}
+impl IDropTarget_Impl for Door_Impl {
+    fn DragEnter(&self, o: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        // What you just took off the shelf does not go back on it.
+        let ok = !keys::CARRY.load(SeqCst) && !tasks::dropped(o).is_empty();
+        MAY.set(ok);
+        tasks::soft(e, ok);
+        if ok {
+            push(Ev::Near(true))
+        }
+        Ok(())
+    }
+    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        tasks::soft(e, MAY.get());
+        Ok(())
+    }
+    fn DragLeave(&self) -> Result<()> {
+        push(Ev::Near(false));
+        Ok(())
+    }
+    fn Drop(&self, o: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        let f = if MAY.get() { tasks::dropped(o) } else { vec![] };
+        tasks::soft(e, !f.is_empty());
+        push(if f.is_empty() { Ev::Near(false) } else { Ev::Laid(f) });
+        Ok(())
+    }
+}
+thread_local! { static MAY: Cell<bool> = const { Cell::new(false) }; }
+
 /// Carries the thing until you let go. True: you came back to the bar.
 pub fn carry(data: &IDataObject, ghost: HWND, hold: (i32, i32), door: RECT) -> bool {
     let back = Rc::new(Cell::new(false));

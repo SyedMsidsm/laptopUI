@@ -13,10 +13,11 @@ use crate::{
     notify::Mail,
     pins,
     playing::{Playing, Say, Song},
+    drawer::Drawer,
     pointer::{self, Pointer},
     prompt::{self, Prompter},
-    quick::{self, CARD, Facts, OUT, PLANE, Quick, Side, TOOTH, Typed, WAVE, WIDE, WIFI, horn},
-    recent,
+    quick::{self, CABLE, CARD, Facts, OUT, PLANE, Quick, Side, TOOTH, Typed, WAVE, WIDE, WIFI, horn},
+    recent, remind,
     ring::{By, Out, Ring, Shake},
     safety,
     setup::{self, Settings},
@@ -30,6 +31,7 @@ use crate::{
     tray,
     ui::{self, *},
     watch::{Order, Reply, Watch},
+    live::Live,
     weather::{self, Weather},
 };
 use std::{
@@ -53,6 +55,7 @@ use windows::{
 
 pub mod more;
 mod news;
+pub mod notch;
 mod second;
 mod stuff;
 /// The row with a song under the previews, and its buttons for Act::Do.
@@ -96,8 +99,8 @@ struct Panel {
     closing: Option<Instant>,
     focus: Option<Act>,
     keys: bool,
-    /// How much of the window's height is there for the mouse. 0: all of it.
-    cut: f32,
+    /// How much of the window is there for the mouse, its width and height. 0: all of it.
+    cut: (f32, f32),
 }
 /// The thing you carry out of the clipboard bar.
 struct Ghost {
@@ -136,6 +139,10 @@ struct Tip {
 struct Desk {
     g: Rc<Gfx>,
     still: bool,
+    /// The background stands still: like everything else, or because the laptop runs on its battery.
+    calm: bool,
+    /// When the background moved last.
+    moved: Instant,
     screen: RECT,
     scale: f32,
     w: f32,
@@ -150,7 +157,8 @@ struct Desk {
     strip: Surface,
     dust: Option<Stars>,
     edge: HWND,
-    /// Two invisible pixels in the middle of the top edge, for the clipboard.
+    notch: notch::Notch,
+    /// Two invisible pixels in the middle of the top edge, for the tools.
     brow: HWND,
     drop_at: Option<Instant>,
     clips: Clips,
@@ -189,6 +197,7 @@ struct Desk {
     games: Games,
     /// The game you started, until its window is there.
     starts: Option<(usize, Instant)>,
+    live: Live,
     /// The cards on the desktop changed. With still stars nothing else draws them soon.
     side_new: bool,
     sky_at: Option<Instant>,
@@ -246,6 +255,8 @@ struct Desk {
     look_at: Instant,
     beat: u32,
     more: more::More,
+    drawer: Drawer,
+    dues: remind::Dues,
 }
 
 fn ms(n: u64) -> Option<Instant> {
@@ -508,7 +519,7 @@ impl Desk {
                     },
                 );
                 let mut k = Sky::new(&g, s, i == 0);
-                k.draw(&g, 0.0, still, None)?;
+                k.draw(&g, 0.0, still, None, false, None)?;
                 let _ = SetWindowPos(
                     k.surface.hwnd,
                     Some(HWND_BOTTOM),
@@ -567,6 +578,7 @@ impl Desk {
             let wide = (420.0 * scale) as i32;
             let brow = line((screen.left + screen.right - wide) / 2, screen.top, wide, 2)?;
             ui::never_focus(brow);
+            let notch = notch::Notch::new(&g, &screen, scale)?;
             let _ = AddClipboardFormatListener(strip.hwnd);
             let _ = RegisterPowerSettingNotification(
                 HANDLE(strip.hwnd.0),
@@ -587,6 +599,8 @@ impl Desk {
                 seen: vec![true; skies.len()],
                 tray: HWND::default(),
                 still,
+                calm: still,
+                moved: now,
                 screen,
                 scale,
                 w,
@@ -599,6 +613,7 @@ impl Desk {
                 drawn: now,
                 strip,
                 edge,
+                notch,
                 brow,
                 drop_at: None,
                 mail: Mail::new(to, ui::NEWS, set.cards),
@@ -633,6 +648,7 @@ impl Desk {
                 weather: Weather::new(to, ui::NEWS),
                 now: None,
                 games: Games::new(to, ui::NEWS),
+                live: Live::new(to, ui::NEWS),
                 starts: None,
                 side_new: false,
                 sky_at: set.city.as_ref().map(|_| now),
@@ -687,8 +703,13 @@ impl Desk {
                 look_at: now + Duration::from_secs(15),
                 beat: 0,
                 more: Default::default(),
+                drawer: Drawer::load(),
+                dues: remind::Dues::load(),
                 g,
             };
+            d.tuned();
+            d.scenes();
+            bar::open_door(d.brow);
             d.meet_bar()?;
             d.load.look();
             d.apps.load(&d.g);
@@ -787,8 +808,10 @@ impl Desk {
         }
         self.raised = bare;
         self.games.look(front, &self.entries);
+        // In a test the background goes on under the windows, so its cost can be measured.
+        let test = std::env::var_os("QUANTA_SEEN").is_some();
         for (i, (m, _)) in self.monitors.iter().enumerate() {
-            self.seen[i] = bare || !covered(m, &rects)
+            self.seen[i] = bare || !covered(m, &rects) || test
         }
         let open = !bare && rects.iter().any(|r| meets(r, &self.screen));
         if open && !self.open && self.over {
@@ -807,6 +830,7 @@ impl Desk {
             self.scroll = self.scroll.min(self.over_scroll());
             self.peek_again()
         }
+        self.notch.under(!bare && rects.iter().any(|r| meets(r, &self.notch.place)));
         self.side_windows(&up);
         self.follow();
     }
@@ -888,7 +912,9 @@ impl Desk {
             (self.edge, self.shown),
             (
                 self.brow,
-                self.panel.is_some() && !peek || self.prompter.as_ref().is_some_and(|p| p.at.1),
+                self.panel.is_some() && !peek
+                    || self.prompter.as_ref().is_some_and(|p| p.at.1)
+                    || self.notch.speaks(),
             ),
         ] {
             let show = if off || self.full {
@@ -946,6 +972,7 @@ impl Desk {
             || self.light.moving
             || self.ring.as_ref().is_some_and(|r| r.moving())
             || self.spin.is_some()
+            || self.notch.moving()
             || self.more_moving()
             || self.ghost.as_ref().is_some_and(|g| g.fly.is_some())
             || self
@@ -958,7 +985,27 @@ impl Desk {
             })
     }
     fn starry(&self) -> bool {
-        self.awake && !self.still && self.seen.contains(&true)
+        self.awake && !self.calm && self.seen.contains(&true)
+    }
+    /// How long one picture of the background stays, in milliseconds.
+    fn gap(&self) -> u64 {
+        crate::scene::wait(self.set.scene)
+    }
+    /// The cards change at most so often. A list that turns goes smoothly.
+    fn side_gap(&self) -> u64 {
+        if self.live.gliding() { 15 } else { 32 }
+    }
+    /// Your background, on every screen.
+    fn scenes(&mut self) {
+        for s in &mut self.skies {
+            s.choose(&self.g, self.set.scene)
+        }
+        self.rests();
+        self.side_new = true
+    }
+    fn rests(&mut self) {
+        let battery = self.set.scene > 0 && self.set.rest && sys::battery().is_some_and(|b| !b.1);
+        self.calm = self.still || battery
     }
     fn next(&self) -> Instant {
         let mut t = self.tick_at;
@@ -976,6 +1023,7 @@ impl Desk {
             self.tip_at,
             self.peek_at.as_ref().map(|p| p.0),
             self.more_next(),
+            self.notch_next(),
             self.side_next(),
             self.prompter.as_ref().and_then(|p| p.wake),
             self.ring.as_ref().and_then(|r| r.wake()),
@@ -997,7 +1045,10 @@ impl Desk {
             t = t.min(Instant::now() + Duration::from_millis(12))
         }
         if self.starry() {
-            t = t.min(self.drawn + Duration::from_millis(33))
+            t = t.min(self.moved + Duration::from_millis(self.gap()));
+            if self.side_new {
+                t = t.min(self.drawn + Duration::from_millis(self.side_gap() + 1))
+            }
         }
         t
     }
@@ -1077,6 +1128,7 @@ impl Desk {
             self.peek(key, y, false)?
         }
         self.more_time()?;
+        self.notch_time()?;
         if due(&mut self.screens_at) && monitors() != self.monitors {
             // Files on their way arrive first.
             if self.more.job.is_some() {
@@ -1105,6 +1157,10 @@ impl Desk {
         }
         self.tick_at = Instant::now() + Duration::from_secs(1);
         self.beat += 1;
+        // The list of apps with a sound takes longer.
+        if self.with_bar(|b, _, _, _| b.page != crate::notch::Tab::Loud) == Some(true) || self.beat % 3 == 0 {
+            self.look_drawer()
+        }
         if let Err(e) = self.stuff_time() {
             eprintln!("drives: {e}")
         }
@@ -1162,6 +1218,10 @@ impl Desk {
         if self.awake && due(&mut self.sky_at) {
             self.look_up()
         }
+        // Only while you can see the cards, and never during a game.
+        if self.awake && !self.full && self.seen.first() == Some(&true) {
+            self.live.look(self.set.live)
+        }
         if self.awake && self.beat % 600 == 0 {
             self.games.count()
         }
@@ -1169,7 +1229,8 @@ impl Desk {
             self.starts = None;
             self.side_new = true
         }
-        self.side_new |= self.still && self.beat % 5 == 0 && sky::clock().2 < 5.1;
+        self.rests();
+        self.side_new |= self.calm && self.beat % 5 == 0 && sky::clock().2 < 5.1;
         // Muted somewhere else than on the strip.
         if self.beat % 2 == 0 && self.prompter.as_ref().is_some_and(|p| p.p.live()) {
             self.listen()
@@ -1348,8 +1409,17 @@ impl Desk {
                 self.refresh();
                 self.dirty = true;
                 self.sky_at = Some(Instant::now());
+                self.live.again();
                 self.give_back();
                 return Ok(());
+            }
+            Do::Back => {
+                let (w, h) = crate::back::TILE;
+                let px = |v: f32| (v * self.scale) as u32;
+                let pics = crate::scene::small(&self.g, px(w), px(h));
+                let s = &self.set;
+                let b = crate::back::Back::new(pics, s.scene, s.follow, s.rest);
+                return self.sheet(Box::new(b));
             }
             Do::Display => {
                 apps::open(Path::new("ms-settings:display"));
@@ -1509,6 +1579,9 @@ impl Desk {
                 .as_ref()
                 .is_some_and(|p| p.s.hwnd.0 as isize == h && p.closing.is_none())
         };
+        let Some(e) = self.on_notch(e)? else {
+            return Ok(true);
+        };
         let Some(e) = self.on_ring(e) else {
             return Ok(true);
         };
@@ -1553,7 +1626,7 @@ impl Desk {
                     if dh == h
                         && matches!(
                             act,
-                            Act::Volume | Act::Bright | Act::Glow | Act::Thick | Act::Mix(_)
+                            Act::Volume | Act::Loud(_) | Act::Bright | Act::Glow | Act::Thick | Act::Mix(_)
                         )
                     {
                         if let Some(i) =
@@ -1764,6 +1837,18 @@ impl Desk {
                     self.dirty = true;
                     self.tip.now = None;
                     self.peek_at = None
+                } else if let Some(s) = self.skies.first().filter(|s| s.surface.hwnd.0 as isize == h) {
+                    // The news and the repos of GitHub turn under the mouse.
+                    let (x, y) = s.surface.mouse();
+                    let on = match &self.hover {
+                        Some((w, Act::Live(hit))) if *w == h && hit.card() != crate::live::NASA => Some(hit.card()),
+                        _ => None,
+                    };
+                    let reel = s.side.as_ref().and_then(|s| s.reel(x, y).or_else(|| s.over(on?)));
+                    if let Some((card, over)) = reel {
+                        self.live.wheel(card, n, over);
+                        self.side_new = true
+                    }
                 } else if in_panel(self, h) {
                     self.panel_dirty = true;
                     let (x, y) = self.panel.as_ref().map_or((0.0, 0.0), |p| p.s.mouse());
@@ -1940,10 +2025,12 @@ impl Desk {
                 self.found();
                 self.weather_news();
                 self.side_new |= self.games.collect(&self.g);
+                self.side_new |= self.live.collect(&self.g);
                 self.mail_news()?;
                 self.files_news()?;
                 self.film_news()?;
                 self.load_news()?;
+                self.panel_dirty |= self.drawer.hear();
                 if self.more_stale() {
                     self.refresh()
                 }
@@ -1961,7 +2048,7 @@ impl Desk {
             }
             // Only the ring hears these.
             Ev::Held(_) | Ev::Over(..) | Ev::Gone | Ev::Let(..) => {}
-            Ev::Hot(_) | Ev::Calls(_) | Ev::Middle(..) => {}
+            Ev::Hot(_) | Ev::Calls(_) | Ev::Middle(..) | Ev::Near(_) | Ev::Laid(_) => {}
             Ev::Changed => {
                 if self.refresh_at.is_none() {
                     self.refresh_at = ms(60)
@@ -2066,6 +2153,9 @@ impl Desk {
             Act::Loud(i) => {
                 if let Some(x) = self.sys.voices.get_mut(i) {
                     x.v = v;
+                    if std::mem::take(&mut x.mute) {
+                        self.helper.ask(Ask::Hush(x.file.clone(), false))
+                    }
                     self.helper.ask(Ask::Loud(x.file.clone(), v))
                 }
             }
@@ -2100,6 +2190,9 @@ impl Desk {
 
     fn act(&mut self, act: Act, at: Option<Rect>) -> Result<bool> {
         let y = at.map(|r| r.mid().1);
+        if self.tools(&act)? {
+            return Ok(true);
+        }
         if !matches!(
             act,
             Act::Tray | Act::Quick | Act::Start | Act::Folders | Act::Load
@@ -2117,6 +2210,10 @@ impl Desk {
                     self.starts = Some((*i, Instant::now()));
                     self.side_new = true
                 }
+            }
+            Act::Live(hit) => {
+                self.live.press(*hit);
+                self.side_new = true
             }
             // From the desktop, where no panel is open yet.
             Act::Gear if self.with_quick(|_, _| ()).is_none() => {
@@ -2757,9 +2854,17 @@ impl Desk {
     }
     fn show_bar(&mut self, touch: bool) -> Result<()> {
         let w = bar::WIDE.min(self.w - 2.0 * EDGE);
-        let b = Box::new(Bar::new(touch, &mut self.clips));
+        let mut b = Box::new(Bar::new(touch, self.pill_size(), &mut self.clips));
+        if touch && self.more.film.is_some() {
+            // While you film, you come to stop it.
+            b.page = crate::notch::Tab::Film
+        }
         let r = Rect::new((self.w - w) / 2.0, 0.0, w, bar::TALL);
-        self.window(What::Clips(b), r, 0.0, w!("Clipboard"), !touch)
+        self.window(What::Clips(b), r, 0.0, w!("Quanta tools"), !touch)?;
+        if let Some(p) = &self.panel {
+            bar::open_door(p.s.hwnd)
+        }
+        Ok(())
     }
     /// Opened by a touch of the edge it leaves the keyboard with your program, until you want to type in it.
     fn keyboard(&mut self) {
@@ -2789,8 +2894,9 @@ impl Desk {
             p.keys = false
         }
         let r = self.panel.as_ref().map(|p| p.r).unwrap_or_default();
+        let held = self.down.is_some();
         let c = self.with_bar(|b, _, g, _| {
-            b.mouse(r.has(x, y));
+            b.mouse(r.has(x, y) || held);
             b.drag(g, x, y, hit.as_ref(), r)
         });
         self.panel_dirty = true;
@@ -2824,6 +2930,7 @@ impl Desk {
             }
             Some(Carry::Move) => self.move_ghost(),
             Some(Carry::Out(id)) => self.carry_out(id)?,
+            Some(Carry::File(i)) => self.carry_file(i)?,
             _ => return Ok(false),
         }
         Ok(true)
@@ -2943,7 +3050,11 @@ impl Desk {
             // You came back to the top edge: the bar is there again, with the thing still in your hand.
             unsafe { SetCapture(hwnd) };
             if let Some(p) = &mut self.panel {
-                p.cut = 0.0;
+                p.cut = (0.0, 0.0);
+                p.s.fall(0.0);
+                if let What::Clips(b) = &mut p.what {
+                    b.size = crate::notch::Glide::at((crate::notch::LEAST, 0.0))
+                }
                 p.began = Instant::now()
             }
             self.panel_dirty = true
@@ -3156,6 +3267,10 @@ impl Desk {
             Do::Open(id) if id == start::OWN_CONVERTER => self.convert(&[])?,
             Do::Convert(v) => self.convert(&v)?,
             Do::Open(id) if id == start::OWN_DOWNLOAD => self.show_load()?,
+            Do::Open(id) if id == start::OWN_VOICE => {
+                self.close();
+                self.show_tune()
+            }
             Do::Open(id) if id == start::OWN_CLIPS => {
                 self.close();
                 self.show_bar(false)?
@@ -3402,6 +3517,41 @@ impl Desk {
             })
         )
     }
+    fn mute_out(&mut self) {
+        if let Some(o) = &self.out {
+            if o.muted() {
+                o.mute(false);
+                if o.level() == 0 {
+                    o.set_level(30)
+                }
+            } else if o.level() == 0 {
+                o.set_level(30)
+            } else {
+                o.mute(true)
+            }
+            self.listen()
+        }
+    }
+    fn switch_air(&mut self) {
+        match self.before.take() {
+            None => {
+                let old = (self.sys.wifi == Some(true), self.sys.blue == Some(true));
+                self.before = Some(old);
+                let _ = bits::save(AIR, &format!("{} {}", old.0, old.1));
+                self.sys.wifi = self.sys.wifi.map(|_| false);
+                self.sys.blue = self.sys.blue.map(|_| false);
+                self.sys.net = None;
+                self.helper.ask(Ask::Fly(false, false))
+            }
+            Some((w, b)) => {
+                let _ = bits::save(AIR, "");
+                self.helper.ask(Ask::Fly(
+                    w || self.sys.wifi == Some(true),
+                    b || self.sys.blue == Some(true),
+                ))
+            }
+        }
+    }
     fn act_quick(&mut self, act: Act) -> Result<bool> {
         if let Act::Town(i) = act {
             if let Some(t) = self.with_quick(|q, _| q.towns.pick(i)) {
@@ -3422,21 +3572,7 @@ impl Desk {
         let ask = |a| self.helper.ask(a);
         let page = |p: &str| apps::open(Path::new(p));
         match act {
-            Act::Mute => {
-                if let Some(o) = &self.out {
-                    if o.muted() {
-                        o.mute(false);
-                        if o.level() == 0 {
-                            o.set_level(30)
-                        }
-                    } else if o.level() == 0 {
-                        o.set_level(30)
-                    } else {
-                        o.mute(true)
-                    }
-                    self.listen()
-                }
-            }
+            Act::Mute => self.mute_out(),
             Act::List(l) => {
                 q.ask = None;
                 q.pw.clear();
@@ -3475,24 +3611,7 @@ impl Desk {
                     Ask::Blue(new)
                 })
             }
-            Act::Air => match self.before.take() {
-                None => {
-                    let old = (self.sys.wifi == Some(true), self.sys.blue == Some(true));
-                    self.before = Some(old);
-                    let _ = bits::save(AIR, &format!("{} {}", old.0, old.1));
-                    self.sys.wifi = self.sys.wifi.map(|_| false);
-                    self.sys.blue = self.sys.blue.map(|_| false);
-                    self.sys.net = None;
-                    ask(Ask::Fly(false, false))
-                }
-                Some((w, b)) => {
-                    let _ = bits::save(AIR, "");
-                    ask(Ask::Fly(
-                        w || self.sys.wifi == Some(true),
-                        b || self.sys.blue == Some(true),
-                    ))
-                }
-            },
+            Act::Air => self.switch_air(),
             Act::Night => {
                 self.night = !self.night && sys::night(true);
                 if !self.night {
@@ -3636,7 +3755,7 @@ impl Desk {
                 q.sure = false;
                 *focus = Some(Act::AskOff)
             }
-            Act::Do(k, _) => {
+            Act::Do(k, i) => {
                 let set = &mut self.set;
                 match k {
                     quick::CARDS => {
@@ -3644,6 +3763,10 @@ impl Desk {
                         self.mail.ask(crate::notify::Ask::Cards(set.cards))
                     }
                     quick::RECENT => set.recent = !set.recent,
+                    quick::LIVE => {
+                        set.live[i] = !set.live[i];
+                        self.side_new = true
+                    }
                     quick::LOCKED => {
                         set.lock = !set.lock;
                         if !set.lock {
@@ -3700,6 +3823,18 @@ impl Desk {
             .with_bar(|b, c, g, r| b.key(g, k, extra, c, r))
             .is_some()
         {
+            if let Some(a) = self.with_bar(|b, _, _, _| b.ask.take()).flatten() {
+                self.act(a, None)?;
+            }
+            if let Some((a, by)) = self.with_bar(|b, _, _, _| b.push.take()).flatten() {
+                let v = match a {
+                    Act::Loud(i) => self.sys.voices.get(i).map(|v| v.v),
+                    _ => self.vol,
+                };
+                if let Some(v) = v {
+                    self.set(a, (v as i32 + by).clamp(0, 100) as u8)
+                }
+            }
             self.bar_load()?;
             if let Some(p) = &mut self.panel {
                 p.keys = true
@@ -3824,6 +3959,7 @@ impl Desk {
     /// The teleprompter or the ring is open too, or the keyboard is on the strip.
     fn has_more(&self) -> bool {
         self.walk.is_some()
+            || self.notch.holds()
             || self.shoots()
             || matches!(&self.prompter, Some(p) if p.closing.is_none())
             || matches!(&self.ring, Some(r) if r.closing.is_none())
@@ -3960,6 +4096,7 @@ impl Desk {
     // ---- The small windows
     fn close(&mut self) {
         self.with_start(|s, kit, _| s.keep_name(kit));
+        let pill = self.pill_size();
         keys::PANEL.store(self.has_more(), SeqCst);
         if let Some(p) = &mut self.panel {
             if p.closing.is_none() {
@@ -3967,7 +4104,10 @@ impl Desk {
                 match &mut p.what {
                     What::Quick(q) => q.pw.clear(),
                     What::Folders(f) => f.keep_name(),
-                    What::Clips(b) => b.keep(&mut self.clips),
+                    What::Clips(b) => {
+                        b.keep(&mut self.clips);
+                        b.size.to(pill, crate::notch::SHUT)
+                    }
                     What::Tasks(_) => self.watch.ask(Order::Close),
                     _ => {}
                 }
@@ -4047,7 +4187,7 @@ impl Desk {
             closing: None,
             focus: None,
             keys,
-            cut: 0.0,
+            cut: (0.0, 0.0),
         });
         self.tip.now = None;
         self.peek_at = None;
@@ -4077,6 +4217,7 @@ impl Desk {
                 self.shelf.tidy()
             }
             if let What::Clips(_) = p.what {
+                tasks::close_door(p.s.hwnd);
                 self.clips.forget();
                 self.clips.bump();
                 self.ghost = None;
@@ -4262,23 +4403,39 @@ impl Desk {
 
     // ---- Drawing
     fn draw(&mut self) -> Result<()> {
+        self.look_runs();
         self.fly()?;
         self.draw_prompter()?;
         self.draw_ring()?;
-        if self.starry() && self.drawn.elapsed().as_millis() >= 32
-            || self.still
+        let gone = self.drawn.elapsed().as_millis() as u64;
+        let moved = self.moved.elapsed().as_millis() as u64 >= self.gap().saturating_sub(1);
+        if self.starry() && (moved || self.side_new && gone >= self.side_gap())
+            || self.calm
                 && self.awake
                 && (self.side_new || self.beat % 60 == 0 && self.drawn.elapsed().as_secs() > 1)
         {
-            self.drift += self.drawn.elapsed().as_secs_f32().min(0.1);
+            // Between two pictures of the background only the cards change.
+            let moved = moved || self.calm;
+            if !self.calm {
+                if moved {
+                    self.drift += self.moved.elapsed().as_secs_f32().min(0.15);
+                    self.moved = Instant::now()
+                }
+            }
+            let (h, m, _) = sky::clock();
+            let hour = self.set.follow.then_some(h as f32 + m as f32 / 60.0);
             self.drawn = Instant::now();
-            self.side_new = false;
+            // While a list turns, the next picture follows at once.
+            let turns = self.live.gliding();
+            self.side_new = self.live.glide(self.calm);
             let main = self.skies.first().map(|s| s.surface.hwnd.0 as isize);
             let facts = side::Facts {
                 now: self.now.as_ref().map(|n| n.0),
                 city: self.set.city.is_some(),
                 focus: self.mail.look().left(),
                 games: &self.games,
+                live: &self.live,
+                cards: self.set.live,
                 hover: (self.hover.as_ref())
                     .filter(|h| Some(h.0) == main)
                     .map(|h| h.1.clone()),
@@ -4286,7 +4443,7 @@ impl Desk {
             };
             for (i, s) in self.skies.iter_mut().enumerate() {
                 if self.seen[i] {
-                    s.draw(&self.g, self.drift, self.still, Some(&facts))?;
+                    s.draw(&self.g, self.drift, self.calm, Some(&facts), moved, hour)?;
                     if let Some(items) = s.side.as_mut().and_then(|s| s.items.take()) {
                         ui::show(
                             s.surface.hwnd,
@@ -4296,7 +4453,17 @@ impl Desk {
                                 scale: s.surface.scale,
                                 focus: None,
                             },
-                        )
+                        );
+                        // Under a mouse that rests there is another row now.
+                        let h = s.surface.hwnd.0 as isize;
+                        if turns && self.at == h {
+                            let (x, y) = s.surface.mouse();
+                            let now = ui::hit(h, x, y).map(|i| (h, i.act));
+                            if now != self.hover {
+                                self.hover = now;
+                                self.side_new = true
+                            }
+                        }
                     }
                 }
             }
@@ -4333,6 +4500,7 @@ impl Desk {
         }) {
             self.draw_panel()?
         }
+        self.draw_notch()?;
         self.draw_more()?;
         self.draw_sides()?;
         self.glance()?;
@@ -4413,7 +4581,7 @@ impl Desk {
         let (lang, lang_name) = sys::language_name(sys::language(self.front));
         let battery = sys::battery();
         let sys = &self.sys;
-        let air = self.before.is_some() && sys.wifi != Some(true);
+        let air = self.before.is_some() && sys.wifi != Some(true) && !sys.wired;
         let open_folders = matches!(
             self.panel,
             Some(Panel {
@@ -4443,6 +4611,7 @@ impl Desk {
                 "Airplane mode".into()
             } else {
                 match (&sys.net, sys.wifi) {
+                    _ if sys.wired => "Ethernet".into(),
                     (Some(n), _) => format!("Wi-Fi {n}"),
                     (_, Some(true)) => "Wi-Fi not connected".into(),
                     _ => "Wi-Fi off".into(),
@@ -4551,7 +4720,7 @@ impl Desk {
             let off = mic == Some(true); let c = (mix(REST, WHITE, p.item(Act::Mic, row(y, 38.0), &mic_says, Kind::Button)), if mic.is_some() { 1.0 } else { 0.4 }); let m = 22.0 * p.pressed(&Act::Mic); let (mx, c1) = (if seen { 21.0 } else { 32.0 }, c.0);
             g.icon("M10 2.6a2.6 2.6 0 0 1 2.6 2.6v3.8a2.6 2.6 0 0 1-5.2 0V5.2A2.6 2.6 0 0 1 10 2.6zM4.7 9.4a5.3 5.3 0 0 0 10.6 0M10 14.7v2.7", mx, y + 19.0, m, 1.5, c, false); if off { g.icon("M3.4 3.4l13.2 13.2", mx, y + 19.0, m, 4.4, (bg, 1.0), false); g.icon("M3.4 3.4l13.2 13.2", mx, y + 19.0, m, 1.5, (WHITE, 1.0), false) } if heard { g.dot(mx + 8.5, y + 11.0, 2.7, (GREEN, 1.0)) } if seen { g.icon("M5 5.6h5.2a2.4 2.4 0 0 1 2.4 2.4v4a2.4 2.4 0 0 1-2.4 2.4H5A2.4 2.4 0 0 1 2.6 12V8A2.4 2.4 0 0 1 5 5.6zM12.6 8.8l4.6-2.4v7.2l-4.6-2.4", 44.0, y + 19.0, m, 1.5, (c1, 1.0), false); g.dot(54.0, y + 11.0, 2.7, (GREEN, 1.0)) } y += 38.0;
             p.item(Act::Load, row(y, 44.0), &format!("CPU {:.0}%, memory {:.0}%", load.cpu * 100.0, load.mem * 100.0), Kind::Button); for (r, v, c, k) in [(14.5, load.cpu, INK, "cpu"), (9.0, load.mem, 0x8D9492, "mem")] { g.ring(32.0, y + 22.0, r, 2.4, (WHITE, 0.16)); let v = p.flow.at(k.into(), v, 700.0); g.arc(32.0, y + 22.0, r, v, 2.4, (c, 1.0)) } y += 44.0;
-            let c = mix(REST, WHITE, p.item(Act::Quick, row(y, 80.0), &quick, Kind::Button).max(open_quick as u8 as f32)); if air { g.icon(PLANE, 32.0, y + 13.0, 21.0, 1.5, (c, 1.0), false) } else { g.icon(WAVE, 32.0, y + 13.0, 21.0, 1.5, (c, if sys.net.is_some() { 1.0 } else { 0.4 }), false); if sys.wifi != Some(true) && sys.net.is_none() { g.icon("M4 4l12 12", 32.0, y + 13.0, 21.0, 1.5, (c, 1.0), false) } }
+            let c = mix(REST, WHITE, p.item(Act::Quick, row(y, 80.0), &quick, Kind::Button).max(open_quick as u8 as f32)); if air { g.icon(PLANE, 32.0, y + 13.0, 21.0, 1.5, (c, 1.0), false) } else if sys.wired { g.icon(CABLE, 32.0, y + 13.0, 21.0, 1.5, (c, 1.0), false) } else { g.icon(WAVE, 32.0, y + 13.0, 21.0, 1.5, (c, if sys.net.is_some() { 1.0 } else { 0.4 }), false); if sys.wifi != Some(true) && sys.net.is_none() { g.icon("M4 4l12 12", 32.0, y + 13.0, 21.0, 1.5, (c, 1.0), false) } }
             g.icon(horn(vol.unwrap_or(0)), 32.0, y + 40.0, 21.0, 1.5, (c, 1.0), false); if let Some(b) = battery { quick::battery(g, 32.0, y + 67.0, 21.0, b.0, (c, 1.0)) } y += 80.0;
             let c = mix(REST, WHITE, p.item(Act::Language, row(y, 32.0), &lang_name, Kind::Button)); g.text(&lang, row(y, 32.0), 13.0, 500, Align::Center, (c, 1.0)); y += 32.0;
             let time = format!("{hour:02}:{min:02}"); let day = air_now.map_or_else(today, |n| format!("{}, {}", today(), n.words())); p.item(Act::Time, row(y, 56.0), &day, Kind::Button);
@@ -4606,9 +4775,21 @@ impl Desk {
             self.wall,
         );
         let song = self.song();
+        let own = self.more.load.borrow().as_ref().and_then(|l| l.row());
+        let runs = self.notch.runs;
         let most = self.h - 24.0;
         let Some(p) = &mut self.panel else {
             return Ok(());
+        };
+        let sees = crate::notch::Sees {
+            runs,
+            what: if let What::Clips(b) = &p.what { b.what } else { 0 },
+            drawer: &self.drawer,
+            own,
+            voices: &self.sys.voices,
+            vol: self.vol,
+            dues: &self.dues.all,
+            icons: &self.shelf,
         };
         let id = p.s.hwnd.0 as isize;
         let mine = |x: &Option<(isize, Act)>| x.as_ref().filter(|x| x.0 == id).map(|x| x.1.clone());
@@ -4616,26 +4797,29 @@ impl Desk {
         if let What::Folders(f) = &p.what {
             p.focus = f.sel.clone()
         }
-        if let What::Clips(b) = &p.what {
+        if let What::Clips(b) = &mut p.what {
             // In a text box the caret says enough.
             p.focus = b.sel.clone().filter(|a| !b.types() && *a != Act::Search);
-            let tall = if b.menu_open() {
-                bar::ROOM
-            } else {
-                bar::TALL + EDGE
-            };
-            if p.cut != tall {
-                p.cut = tall;
-                unsafe {
-                    SetWindowRgn(
-                        p.s.hwnd,
-                        Some(CreateRectRgn(0, 0, p.s.w, (tall * self.scale) as i32)),
-                        false,
-                    )
-                };
+            let all = p.s.size().0;
+            let (w, h) = crate::notch::room(b.page, &sees, (bar::WIDE, bar::TALL));
+            let w = w.min(all - 2.0 * EDGE);
+            p.r = Rect::new((all - w) / 2.0, 0.0, w, h);
+            if p.closing.is_none() {
+                b.size.to((w, h), if self.still { 0.0 } else { crate::notch::GROW })
             }
-            if !slide_down(self.still, p.began, p.closing, bar::TALL, |y| p.s.fall(y)) {
-                p.s.fall(0.0)
+            let most = b.size.most();
+            let cut = if b.menu_open() {
+                (all, bar::ROOM)
+            } else {
+                (most.0 + 2.0 * EDGE, most.1 + EDGE)
+            };
+            if p.cut != cut {
+                p.cut = cut;
+                let x = |v: f32| (v * self.scale) as i32;
+                let (l, r) = (x((all - cut.0) / 2.0), x((all + cut.0) / 2.0));
+                unsafe {
+                    SetWindowRgn(p.s.hwnd, Some(CreateRectRgn(l, 0, r, x(cut.1))), false)
+                };
             }
         }
         if let What::Spot(s) = &p.what {
@@ -4673,6 +4857,7 @@ impl Desk {
             .closing
             .filter(|_| !slides)
             .map_or(1.0, |c| 1.0 - (c.elapsed().as_secs_f32() / 0.11).min(1.0));
+        let shuts = p.closing.map_or(0.0, |c| (c.elapsed().as_secs_f32() / 0.11).min(1.0));
         // Panels that grow out of their button: the middle of the circle, how wide it gets, and in how many milliseconds.
         let circle = match &p.what {
             What::Quick(q) if q.side == Side::First => None,
@@ -4741,8 +4926,8 @@ impl Desk {
                             s.paint(page, r, set)
                         }
                         What::Clips(b) => {
-                            name = "Clipboard".into();
-                            b.paint(page, clips, kit.shelf, r, focus.is_some())
+                            name = "Quanta tools".into();
+                            b.paint(page, clips, kit.shelf, r, focus.is_some(), &sees, shuts)
                         }
                         What::Tasks(t) => {
                             name = "Task manager".into();
@@ -4980,7 +5165,7 @@ impl Ghost {
         (f(self.hold.0), f(self.hold.1))
     }
 }
-/// The bar and the teleprompter hang above the screen and slide down from there. False: without movement.
+/// The teleprompter hangs above the screen and slides down from there. False: without movement.
 fn slide_down(
     still: bool,
     began: Instant,

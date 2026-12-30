@@ -1,5 +1,14 @@
-//! What stands on the right of the main screen: the clock with the weather, and the games you play most.
-use crate::{desk, games::Games, gfx::*, sky, ui::*, weather};
+//! What stands on the main screen: the clock with the weather, the games you play most, and the live cards.
+use crate::{
+    cards::{self, Paint, Reel, Thing},
+    desk,
+    games::Games,
+    gfx::*,
+    live::{CODE, Live, NASA, PRESS},
+    sky,
+    ui::*,
+    weather,
+};
 use std::{
     rc::Rc,
     time::{SystemTime, UNIX_EPOCH},
@@ -10,13 +19,15 @@ const WIDE: f32 = 380.0;
 /// From the edge of a card to what is in it.
 const IN: f32 = 24.0;
 const GAP: f32 = 12.0;
-const ROW: f32 = 48.0;
-/// Room for the shadow around the cards.
-const AIR: f32 = 48.0;
+const ROW: f32 = 88.0 / 3.0;
+/// Room for the shadow around a card, on the screen.
+const AIR: f32 = 36.0;
 /// All sizes here are those of the drawing. On the screen the cards are this much smaller.
-const SMALL: f32 = 0.75;
+pub const SMALL: f32 = 0.75;
 /// From the edges of the screen to the cards.
-const EDGE: f32 = 24.0;
+pub const EDGE: f32 = 24.0;
+/// What stays free below the last card.
+pub const FOOT: f32 = 20.0;
 const MOON: &str = "M16.4 12.4A7 7 0 1 1 8 3.4a5.6 5.6 0 0 0 8.4 9z";
 
 /// What the cards show.
@@ -27,12 +38,17 @@ pub struct Facts<'a> {
     /// The minutes of focus time that are left, and which part of it.
     pub focus: Option<(f32, u64)>,
     pub games: &'a Games,
+    pub live: &'a Live,
+    /// Which of the live cards you want to see.
+    pub cards: [bool; 3],
     pub hover: Option<Act>,
     /// The game that is starting.
     pub starts: Option<usize>,
 }
-#[derive(PartialEq)]
+/// What a picture was drawn from. Each card fills in only what it shows.
+#[derive(PartialEq, Default)]
 struct Key {
+    at: (Rect, f32, f32),
     minute: i64,
     now: Option<weather::Now>,
     city: bool,
@@ -40,10 +56,22 @@ struct Key {
     turn: u32,
     hover: Option<Act>,
     starts: Option<usize>,
+    /// How far its list is turned, in pixels.
+    roll: i32,
 }
+/// A card as a picture with the shadow around it, where it stands, and what you can use on it.
+struct Part {
+    pic: ID2D1Bitmap1,
+    r: Rect,
+    key: Key,
+    items: Vec<Item>,
+    /// The list that the wheel turns.
+    reel: Option<Reel>,
+}
+/// The clock and the games are one picture. The others follow in the order of the live cards.
 #[derive(Default)]
 pub struct Side {
-    face: Option<(ID2D1Bitmap1, Rect, Key)>,
+    parts: [Option<Part>; 4],
     /// New things to use, for the mouse and for screen readers.
     pub items: Option<Vec<Item>>,
 }
@@ -65,12 +93,12 @@ fn clocks() -> (i64, i64) {
         },
     )
 }
-fn hour(at: i64, ahead: i64) -> String {
+pub fn hour(at: i64, ahead: i64) -> String {
     let m = (at + ahead).rem_euclid(86400) / 60;
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 /// A day since 1970, as three letters. The first one was a Thursday.
-fn short(day: i64) -> &'static str {
+pub fn short(day: i64) -> &'static str {
     ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][day.rem_euclid(7) as usize]
 }
 /// A point of the way over the sky, from left to right.
@@ -82,21 +110,14 @@ fn arc(part: f32) -> (f32, f32) {
 }
 
 impl Side {
-    /// Draws the cards into a picture, only when something changed.
-    pub fn face(&mut self, g: &Rc<Gfx>, scale: f32, w: f32, f: &Facts) {
+    /// Draws each card into a picture, only when something on it changed.
+    pub fn face(&mut self, g: &Rc<Gfx>, scale: f32, (w, h): (f32, f32), f: &Facts) {
         let (now, ahead) = clocks();
-        let key = Key {
-            minute: (now + ahead) / 60,
-            now: f.now,
-            city: f.city,
-            focus: f.focus.map(|x| x.1),
-            turn: f.games.turn,
-            hover: f.hover.clone(),
-            starts: f.starts,
+        let minute = (now + ahead) / 60;
+        let live = |i: usize| match f.hover {
+            Some(Act::Live(h)) if h.card() == i => Some(h),
+            _ => None,
         };
-        if self.face.as_ref().is_some_and(|x| x.2 == key) {
-            return;
-        }
         let way = f.now.and_then(|n| n.way(now));
         let today = (now + ahead).div_euclid(86400);
         let days: Vec<_> = f.now.map_or(vec![], |n| {
@@ -108,22 +129,23 @@ impl Side {
         let hint = !f.city;
         let first = 128.0 + arc_h + days_h + if hint { 28.0 } else { 0.0 } + 18.0;
         let rows = f.games.list.len();
-        let second = 52.0 + if rows > 0 { rows as f32 * ROW } else { 26.0 };
+        let second = 136.0 / 3.0 + if rows > 0 { rows as f32 * ROW } else { 22.0 };
         let all = first + GAP + second;
-        // On whole pixels, so that the letters stay sharp.
-        let snap = |v: f32| (v * scale).round() / scale;
-        let to = (
-            snap(w - EDGE - (WIDE + AIR) * SMALL),
-            snap(EDGE - AIR * SMALL),
-        );
-        let mut items = vec![];
-        let (pw, ph) = (WIDE + 2.0 * AIR, all + 2.0 * AIR);
-        let (pw, ph) = (pw * SMALL, ph * SMALL);
-        let k = scale * SMALL;
-        let size = ((pw * scale).ceil() as u32, (ph * scale).ceil() as u32);
         let light = sky::light();
-        let b = g.keep(size.0, size.1, || {
-            g.at(k, AIR * k, AIR * k, || {
+        let mut new = false;
+
+        let key = Key {
+            minute,
+            now: f.now,
+            city: f.city,
+            focus: f.focus.map(|x| x.1),
+            turn: f.games.turn,
+            hover: f.hover.clone().filter(|h| !matches!(h, Act::Live(_))),
+            starts: f.starts,
+            ..Default::default()
+        };
+        let at = (Rect::new(w - EDGE - WIDE * SMALL, EDGE, WIDE * SMALL, all * SMALL), SMALL);
+        new |= self.part(0, g, scale, Some(at), key, |_, items| {
                 g.panel(Rect::new(0.0, 0.0, WIDE, first), 20.0, light);
                 let right = WIDE - IN;
                 g.text(
@@ -242,33 +264,31 @@ impl Side {
                 }
                 let y = first + GAP;
                 g.panel(Rect::new(0.0, y, WIDE, second), 20.0, light);
-                let line = Rect::new(IN, y + 14.0, WIDE - 2.0 * IN, 20.0);
-                g.text("Games", line, 16.0, 400, Align::Left, (INK, 1.0));
-                g.text("Hours played", line, 15.0, 400, Align::Right, (DIM, 1.0));
+                let line = Rect::new(IN, y + 12.0, WIDE - 2.0 * IN, 18.0);
+                g.text("Games", line, 15.0, 400, Align::Left, (INK, 1.0));
+                g.text("Hours played", line, 14.0, 400, Align::Right, (DIM, 1.0));
                 if rows == 0 {
-                    let r = Rect::new(IN, y + 42.0, line.w, 20.0);
+                    let r = Rect::new(IN, y + 36.0, line.w, 20.0);
                     let t = "No games yet. Play one and it shows up here.";
-                    g.text(t, r, 15.0, 400, Align::Left, (DIM, 1.0))
+                    g.text(t, r, 14.0, 400, Align::Left, (DIM, 1.0))
                 }
                 for (i, (game, pic)) in f.games.list.iter().enumerate() {
-                    let r = Rect::new(12.0, y + 40.0 + ROW * i as f32, WIDE - 24.0, ROW);
+                    let r = Rect::new(12.0, y + 112.0 / 3.0 + ROW * i as f32, WIDE - 24.0, ROW);
                     let on = f.hover == Some(Act::Play(i));
                     if on {
-                        g.pill(r, 12.0, (WHITE, 0.075))
+                        g.pill(r, 9.0, (WHITE, 0.075))
                     }
                     let mid = |x, w| Rect::new(x, r.y, w, ROW);
-                    let place = (i + 1).to_string();
-                    g.text(&place, mid(IN, 14.0), 15.0, 400, Align::Left, (DIM, 1.0));
-                    let at = Rect::new(IN + 22.0, r.y + 11.0, 26.0, 26.0);
+                    let at = Rect::new(IN, r.y + 4.0, 64.0 / 3.0, 64.0 / 3.0);
                     match pic {
-                        Some(p) => g.through_pill(at, 6.0, || {
+                        Some(p) => g.through_pill(at, 5.0, || {
                             let (b, a) = if on { (&p.full, 1.0) } else { (&p.grey, 0.86) };
                             g.picture(b, at, a)
                         }),
                         None => {
-                            g.pill(at, 6.0, (WHITE, 0.12));
+                            g.pill(at, 5.0, (WHITE, 0.12));
                             let t: String = game.name.chars().take(1).collect();
-                            g.text(&t.to_uppercase(), at, 13.0, 500, Align::Center, (SOFT, 1.0))
+                            g.text(&t.to_uppercase(), at, 12.0, 500, Align::Center, (SOFT, 1.0))
                         }
                     }
                     let end = match (f.starts == Some(i), on, game.here) {
@@ -278,23 +298,12 @@ impl Side {
                         (_, true, false) => "Open in Steam".into(),
                         _ => game.hours(),
                     };
-                    let size = if on || f.starts == Some(i) {
-                        13.5
-                    } else {
-                        15.0
-                    };
+                    let size = if on || f.starts == Some(i) { 13.0 } else { 14.0 };
                     let wide = g.width(&end, size, 400);
-                    g.text(
-                        &end,
-                        mid(right - 120.0, 120.0),
-                        size,
-                        400,
-                        Align::Right,
-                        (INK, 1.0),
-                    );
-                    let x = IN + 60.0;
+                    g.text(&end, mid(right - 120.0, 120.0), size, 400, Align::Right, (INK, 1.0));
+                    let x = IN + 31.0;
                     let name = mid(x, right - wide - 12.0 - x);
-                    g.text(&game.name, name, 15.0, 400, Align::Left, (INK, 1.0));
+                    g.text(&game.name, name, 14.0, 400, Align::Left, (INK, 1.0));
                     let how = if game.here { "Play" } else { "Open in Steam:" };
                     let hours = match game.minutes {
                         ..60 => game.hours(),
@@ -306,27 +315,93 @@ impl Side {
                         format!("{how} {}, {hours} played", game.name),
                     ))
                 }
+                None
+        });
+
+        let places = cards::places((w, h), EDGE + all * SMALL, f.cards);
+        for (i, at) in places.into_iter().enumerate() {
+            let k = scale * at.map_or(1.0, |a| a.1);
+            let hover = live(i);
+            let key = Key {
+                minute,
+                turn: f.live.turn,
+                hover: hover.map(Act::Live),
+                roll: if i == NASA { 0 } else { (f.live.roll(i) * k).round() as i32 },
+                ..Default::default()
+            };
+            new |= self.part(i + 1, g, scale, at, key, |k, items| {
+                let mut p = Paint { g, k, light, live: f.live, hover, now, ahead, items };
+                match i {
+                    CODE => Some(p.code()),
+                    PRESS => Some(p.press(at.map_or(0.0, |a| a.0.h))),
+                    _ => {
+                        p.nasa();
+                        None
+                    }
+                }
             })
-        });
-        let Some(b) = b else { return };
-        let items = items.into_iter().map(|(act, r, name)| Item {
-            act,
-            r: Rect::new(
-                to.0 + (AIR + r.x) * SMALL,
-                to.1 + (AIR + r.y) * SMALL,
-                r.w * SMALL,
-                r.h * SMALL,
-            ),
-            name,
-            kind: Kind::Button,
-        });
-        self.items = Some(items.collect());
-        let to = Rect::new(to.0, to.1, size.0 as f32 / scale, size.1 as f32 / scale);
-        self.face = Some((b, to, key))
+        }
+        if new {
+            let all = self.parts.iter().flatten();
+            self.items = Some(all.flat_map(|p| p.items.clone()).collect())
+        }
     }
-    pub fn draw(&self, g: &Gfx, a: f32) {
-        if let Some((b, r, _)) = &self.face {
-            g.picture(b, *r, a)
+    /// One card. `at`: where, and how many units of the screen one unit of its drawing is. True: it is new, or gone.
+    fn part(
+        &mut self,
+        i: usize,
+        g: &Gfx,
+        scale: f32,
+        at: Option<(Rect, f32)>,
+        key: Key,
+        draw: impl FnOnce(f32, &mut Vec<Thing>) -> Option<Reel>,
+    ) -> bool {
+        let Some((r, small)) = at else { return self.parts[i].take().is_some() };
+        let key = Key { at: (r, small, scale), ..key };
+        if self.parts[i].as_ref().is_some_and(|p| p.key == key) {
+            return false;
+        }
+        // On whole pixels, so that the letters stay sharp.
+        let snap = |v: f32| (v * scale).round() / scale;
+        let air = snap(AIR);
+        let to = (snap(r.x), snap(r.y));
+        let size = |v: f32| ((v + 2.0 * air) * scale).ceil();
+        let (pw, ph) = (size(r.w), size(r.h));
+        let k = scale * small;
+        let (mut items, mut reel) = (vec![], None);
+        let pic = g.keep(pw as u32, ph as u32, || {
+            g.at(k, air * scale, air * scale, || reel = draw(k, &mut items))
+        });
+        let Some(pic) = pic else { return false };
+        let there = |r: Rect| Rect::new(to.0 + r.x * small, to.1 + r.y * small, r.w * small, r.h * small);
+        let items = items.into_iter().map(|(act, r, name)| Item { act, r: there(r), name, kind: Kind::Button });
+        self.parts[i] = Some(Part {
+            pic,
+            r: Rect::new(to.0 - air, to.1 - air, pw / scale, ph / scale),
+            key,
+            items: items.collect(),
+            reel: reel.map(|(r, over)| (there(r), over)),
+        });
+        true
+    }
+    /// The card with a list under this point, and how much of the list does not fit.
+    pub fn reel(&self, x: f32, y: f32) -> Option<(usize, f32)> {
+        [CODE, PRESS].into_iter().find_map(|i| {
+            let p = self.parts[i + 1].as_ref()?;
+            p.key.at.0.has(x, y).then(|| self.over(i)).flatten()
+        })
+    }
+    /// The same for a card you know.
+    pub fn over(&self, card: usize) -> Option<(usize, f32)> {
+        Some((card, self.parts[card + 1].as_ref()?.reel?.1))
+    }
+    /// `t`: seconds for what moves on the cards. None: everything stands still.
+    pub fn draw(&self, g: &Gfx, a: f32, t: Option<f32>) {
+        for p in self.parts.iter().flatten() {
+            g.picture(&p.pic, p.r, a)
+        }
+        if let (Some(t), Some(p)) = (t.filter(|_| a >= 1.0), &self.parts[CODE + 1]) {
+            cards::gleam(g, p.key.at.0, t)
         }
     }
 }
@@ -354,5 +429,80 @@ mod tests {
         let both = [hour(now, ahead), hour(now + 60, ahead)];
         assert!(both.contains(&format!("{h:02}:{m:02}")));
         assert_eq!((arc(0.0).0, arc(1.0).0, arc(0.5).1), (10.0, 322.0, 12.0))
+    }
+    /// By hand, with the real internet: the cards as pictures in the folder QUANTA_LOOK.
+    #[test]
+    #[ignore]
+    fn looks_at_the_cards() {
+        use crate::{live::Hit, pics};
+        use std::time::{Duration, Instant};
+        let to = std::path::PathBuf::from(std::env::var_os("QUANTA_LOOK").unwrap());
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let g = Gfx::new().unwrap();
+        let (mut live, mut games) = (Live::new(0, 0), Games::new(0, 0));
+        let shot = |name: &str, live: &Live, games: &Games, size: (f32, f32), now, hover: Option<Hit>, cards| {
+            let mut s = Side::default();
+            let hover = hover.map(Act::Live);
+            let f = Facts { now, city: now.is_some(), focus: None, games, live, cards, hover, starts: None };
+            let began = Instant::now();
+            s.face(&g, 1.25, size, &f);
+            let took = began.elapsed();
+            assert!(s.items.is_some());
+            s.items = None;
+            s.face(&g, 1.25, size, &f);
+            assert!(s.items.is_none(), "nothing changed, so nothing is drawn again");
+            let b = g.keep((size.0 * 1.25) as u32, (size.1 * 1.25) as u32, || {
+                g.at(1.25, 0.0, 0.0, || {
+                    g.fill(Rect::new(0.0, 0.0, 1e4, 1e4), (SPACE, 1.0));
+                    s.draw(&g, 1.0, Some(1.2))
+                })
+            });
+            let (px, w, h) = g.pixels(&b.unwrap()).unwrap();
+            let px = px.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+            std::fs::write(to.join(format!("{name}.png")), pics::png(&pics::Img { w, h, px }).ok().unwrap()).unwrap();
+            println!("{name} drawn in {took:?}, lists {:?} {:?}", s.over(CODE), s.over(PRESS));
+            for i in s.parts.iter().flatten().flat_map(|p| &p.items) {
+                assert!(i.r.x >= 0.0 && i.r.y >= 0.0 && i.r.x + i.r.w <= size.0 && i.r.y + i.r.h <= size.1);
+                println!("{name} | {:?} | {}", i.act, i.name)
+            }
+        };
+        let day = clocks().0.div_euclid(86400) * 86400;
+        let list = |v: i64| (0..5).map(|i| (day + i * 86400 + v).to_string()).collect::<Vec<_>>().join(",");
+        let t = format!(
+            "{{\"utc_offset_seconds\":0,\"current\":{{\"temperature_2m\":9,\"weather_code\":1,\"is_day\":1}},\"daily\":{{\"time\":[{}],\"weather_code\":[3,61,0,2,1],\"temperature_2m_max\":[24,23,22,21,20],\"temperature_2m_min\":[9,8,7,6,5],\"sunrise\":[{}],\"sunset\":[{}]}}}}",
+            list(0), list(4800), list(42000)
+        );
+        let sky = weather::read(&t);
+        let all = [true; 3];
+        shot("empty", &live, &games, (1536.0, 864.0), sky, None, all);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(30) {
+            live.look(all);
+            games.collect(&g);
+            live.collect(&g);
+            let seen = live.photos.first().is_some_and(|p| p.1.is_some());
+            if seen && !live.repos.is_empty() && live.press.iter().all(|p| !p.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50))
+        }
+        println!("all there after {:?}", began.elapsed());
+        let big = (1536.0, 864.0);
+        shot("full", &live, &games, big, sky, None, all);
+        live.press(Hit::Tab(1));
+        live.wheel(CODE, -2.0, 502.5);
+        live.wheel(PRESS, -4.0, 700.0);
+        live.glide(true);
+        live.press(Hit::Rock);
+        shot("down", &live, &games, big, sky, Some(Hit::Repo(5)), all);
+        live.wheel(CODE, -99.0, 502.5);
+        live.wheel(PRESS, -99.0, 9000.0);
+        live.glide(true);
+        shot("end", &live, &games, big, sky, Some(Hit::Page), all);
+        live.press(Hit::Tab(2));
+        live.press(Hit::Photo);
+        shot("small", &live, &games, (1280.0, 720.0), sky, Some(Hit::Screen), all);
+        shot("no-city", &live, &games, big, None, None, all);
+        shot("news-only", &live, &games, big, sky, Some(Hit::Story(0)), [false, false, true])
     }
 }

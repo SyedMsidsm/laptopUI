@@ -180,6 +180,7 @@ impl Desk {
             return Ok(());
         }
         self.load_left()?;
+        self.panel_dirty |= self.has_bar();
         if self.sees_load() {
             let first = self.with_sheet(|s| s.first()).flatten();
             if let Some(p) = &mut self.panel {

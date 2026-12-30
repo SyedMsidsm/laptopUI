@@ -18,7 +18,11 @@ use windows::{
             Audio::{Endpoints::*, *},
             KernelStreaming::*,
         },
-        NetworkManagement::WiFi::*,
+        NetworkManagement::{
+            IpHelper::*,
+            Ndis::{IfOperStatusUp, NdisPhysicalMediumBluetooth},
+            WiFi::*,
+        },
         System::{
             Com::*, Power::*, SystemInformation::*, Threading::GetSystemTimes, Variant::*, Wmi::*,
         },
@@ -58,6 +62,8 @@ pub struct Sys {
     pub outs: Vec<Out>,
     pub wifi: Option<bool>,
     pub net: Option<String>,
+    /// The internet comes through a cable.
+    pub wired: bool,
     pub nets: Vec<Net>,
     pub hidden: bool,
     pub joining: Option<String>,
@@ -84,6 +90,8 @@ pub enum Ask {
     Leave,
     Sound(String, bool),
     Loud(String, u8),
+    /// Mutes one app, or not.
+    Hush(String, bool),
     Saver(bool),
     Spot(bool),
 }
@@ -175,6 +183,13 @@ fn work(asked: Receiver<Ask>, say: Sender<Sys>, tell: isize, message: u32) {
                     }
                     continue;
                 }
+                Ask::Hush(file, on) => {
+                    switches::hush(&file, on);
+                    if let Some(x) = s.voices.iter_mut().find(|x| x.file == file) {
+                        x.mute = on
+                    }
+                    continue;
+                }
                 Ask::Saver(on) => {
                     let _ = if on {
                         switches::save_power()
@@ -226,10 +241,11 @@ fn work(asked: Receiver<Ask>, say: Sender<Sys>, tell: isize, message: u32) {
             }
             s.wifi = radio_on(RadioKind::WiFi);
             s.blue = radio_on(RadioKind::Bluetooth);
+            s.wired = wired();
             s.net = wifi
                 .as_ref()
                 .and_then(Wifi::current)
-                .or_else(|| network_name(s.wifi));
+                .or_else(|| network_name(s.wifi).filter(|_| !s.wired));
             s.saver = switches::saver();
             s.helpers = switches::helpers();
             if full {
@@ -680,6 +696,44 @@ impl Net {
         self.plain
     }
 }
+/// One way into a network: its number, its kind, whether it is a real part of the laptop, and whether it is connected.
+struct Way {
+    at: u32,
+    kind: u32,
+    real: bool,
+    up: bool,
+}
+/// `best`: the number of the way that Windows takes to the internet.
+fn by_cable(all: &[Way], best: Option<u32>) -> bool {
+    // A VPN or a virtual machine can stand in between. Then a cable that is plugged in counts.
+    let air = all.iter().any(|w| Some(w.at) == best && w.kind == IF_TYPE_IEEE80211);
+    !air && all.iter().any(|w| w.kind == IF_TYPE_ETHERNET_CSMACD && w.real && w.up)
+}
+fn wired() -> bool {
+    unsafe {
+        let mut t = std::ptr::null_mut();
+        if GetIfTable2(&mut t).is_err() {
+            return false;
+        }
+        let rows = std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize);
+        let all: Vec<Way> = rows
+            .iter()
+            .map(|r| Way {
+                at: r.InterfaceIndex,
+                kind: r.Type,
+                // The first sign: it is hardware. A phone over Bluetooth is no cable.
+                real: r.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+                    && r.PhysicalMediumType != NdisPhysicalMediumBluetooth,
+                up: r.OperStatus == IfOperStatusUp,
+            })
+            .collect();
+        FreeMibTable(t.cast());
+        // Only asks Windows for the way there. Nothing is sent.
+        let mut best = 0;
+        let there = GetBestInterface(u32::from_ne_bytes([1, 1, 1, 1]), &mut best) == 0;
+        by_cable(&all, there.then_some(best))
+    }
+}
 /// Without the location switch Windows does not tell the name, so the strip only says that it is connected.
 fn network_name(on: Option<bool>) -> Option<String> {
     let up = unsafe {
@@ -1074,6 +1128,16 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cable_or_wifi() {
+        let way = |at, kind, real, up| super::Way { at, kind, real, up };
+        let all = |cable| [way(1, 71, true, true), way(2, 6, true, cable), way(3, 6, false, true)];
+        assert!(super::by_cable(&all(true), Some(2)), "both connected, the cable is used");
+        assert!(!super::by_cable(&all(true), Some(1)), "a cable without internet");
+        assert!(!super::by_cable(&all(false), Some(1)));
+        assert!(super::by_cable(&all(true), Some(9)), "a VPN over the cable");
+        assert!(!super::by_cable(&all(false), None), "a virtual machine is no cable");
+    }
     #[test]
     fn new_network() {
         let p = super::profile("Tom & \"Jo\"", "WPA2PSK", "a<b>'c");

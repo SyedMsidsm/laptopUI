@@ -74,6 +74,16 @@ fn put(h: HWND, to: RECT) {
         );
     }
 }
+/// This window on the left or the right half of its screen.
+pub fn half(h: HWND, left: bool) {
+    let mut m = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool() {
+        put(h, at(&m.rcWork, ALL[0][!left as usize]))
+    }
+}
 pub struct Snap {
     now: isize,
     title: String,

@@ -85,7 +85,9 @@ pub enum Align {
 pub struct Gfx {
     pub dc: ID2D1DeviceContext3,
     factory: ID2D1Factory1,
-    d3d: ID3D11Device,
+    pub d3d: ID3D11Device,
+    /// There is no graphics card, the processor draws everything.
+    pub slow: bool,
     dxgi: IDXGIFactory2,
     comp: IDCompositionDevice,
     write: IDWriteFactory5,
@@ -101,6 +103,7 @@ impl Gfx {
     pub fn new() -> Result<Rc<Gfx>> {
         unsafe {
             let mut d3d = None;
+            let mut slow = false;
             D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
@@ -115,6 +118,7 @@ impl Gfx {
                 None,
             )
             .or_else(|_| {
+                slow = true;
                 D3D11CreateDevice(
                     None,
                     D3D_DRIVER_TYPE_WARP,
@@ -164,6 +168,7 @@ impl Gfx {
                 dc,
                 factory,
                 d3d,
+                slow,
                 dxgi,
                 comp,
                 write,
@@ -799,19 +804,21 @@ impl Gfx {
             }
         }
     }
-    /// Several lines. Gives the height it takes.
+    /// Several lines. Gives the height it takes. Words you can't see are only measured, also when no picture is being drawn.
     pub fn words(&self, t: &str, x: f32, y: f32, w: f32, size: f32, weight: u32, c: Rgba) -> f32 {
         let Some(l) = self.layout(t, size, weight, Align::Left, true, w, 1000.0) else {
             return 0.0;
         };
-        unsafe {
-            self.dc.DrawTextLayout(
-                Vector2 { X: x, Y: y },
-                &l,
-                self.ink(c),
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            )
-        };
+        if c.1 > 0.0 {
+            unsafe {
+                self.dc.DrawTextLayout(
+                    Vector2 { X: x, Y: y },
+                    &l,
+                    self.ink(c),
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                )
+            };
+        }
         let mut m = Default::default();
         let _ = unsafe { l.GetMetrics(&mut m) };
         m.height
@@ -906,6 +913,14 @@ impl Gfx {
             )
         }
     }
+    /// How many lines a text takes at this width.
+    pub fn count(&self, t: &str, w: f32, size: f32) -> u32 {
+        let mut m = Default::default();
+        if let Some(l) = self.layout(t, size, 400, Align::Left, true, w, 1000.0) {
+            let _ = unsafe { l.GetMetrics(&mut m) };
+        }
+        m.lineCount.max(1)
+    }
     /// Lines around the middle at x, from y down, cut with dots after `most`. Gives the height they take. Without colour it only measures.
     pub fn middle(
         &self,
@@ -977,6 +992,46 @@ impl Gfx {
             self.dc.SetTarget(None);
             r.ok()?;
             Some(b)
+        }
+    }
+}
+impl Gfx {
+    /// A picture on the graphics card that something else draws into.
+    pub fn shared(&self, t: &ID3D11Texture2D) -> Option<ID2D1Bitmap1> {
+        let p = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { alphaMode: D2D1_ALPHA_MODE_IGNORE, ..FORMAT },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            colorContext: Default::default(),
+        };
+        unsafe { self.dc.CreateBitmapFromDxgiSurface(&t.cast::<IDXGISurface>().ok()?, Some(&p)).ok() }
+    }
+    /// What `keep` drew, for a test that looks at it: blue first, see-through already multiplied in.
+    #[cfg(test)]
+    pub fn pixels(&self, b: &ID2D1Bitmap1) -> Option<(Vec<u8>, u32, u32)> {
+        unsafe {
+            let size = b.GetPixelSize();
+            let p = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: FORMAT,
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                colorContext: Default::default(),
+            };
+            let to = self.dc.CreateBitmap(size, None, 0, &p).ok()?;
+            to.CopyFromBitmap(None, b, None).ok()?;
+            let m = to.Map(D2D1_MAP_OPTIONS_READ).ok()?;
+            let line = |y: u32| std::slice::from_raw_parts(m.bits.add((y * m.pitch) as usize), size.width as usize * 4);
+            let px = (0..size.height).flat_map(|y| line(y).to_vec()).collect();
+            let _ = to.Unmap();
+            Some((px, size.width, size.height))
+        }
+    }
+    /// The same picture every time, a little bigger or smaller. Cheaper than `picture`.
+    pub fn behind(&self, b: &ID2D1Bitmap1, r: Rect, a: f32) {
+        unsafe {
+            self.dc.DrawBitmap(b, Some(&r.d2d()), a, D2D1_INTERPOLATION_MODE_LINEAR, None, None)
         }
     }
 }

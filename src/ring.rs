@@ -765,6 +765,22 @@ impl Ring {
             _ => self.run(t),
         }
     }
+    /// You said what it should become. When that can't be, the ring asks as always.
+    pub fn turn_into(&mut self, k: &str) {
+        let k = k.to_lowercase();
+        let k = match k.trim().trim_start_matches('.') {
+            "word" | "doc" | "document" => "docx",
+            "jpeg" | "picture" | "photo" => "jpg",
+            "text" => "txt",
+            "sound" | "audio" => "mp3",
+            "video" => "mp4",
+            "smaller" => "small",
+            k => k,
+        };
+        if let Some(t) = self.ways.iter().copied().find(|t| t.key() == k) {
+            self.choose(t)
+        }
+    }
     fn measure(&mut self) {
         let l = format!("size\t{}\t{}", self.q, self.files[0].path.display());
         self.ask(&l)

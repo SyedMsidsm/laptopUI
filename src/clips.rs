@@ -679,6 +679,26 @@ fn put(c: &Clip, whole: Vec<u8>) -> Option<()> {
     }
     Some(())
 }
+/// Files, for a drop into another program.
+pub fn carry_files(all: &[String]) -> Option<IDataObject> {
+    unsafe {
+        let o: IDataObject = SHCreateDataObject(None, None, None).ok()?;
+        let t = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let m = STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: memory(&list(all)).ok()? },
+            pUnkForRelease: Default::default(),
+        };
+        o.SetData(&t, &m, true).ok()?;
+        Some(o)
+    }
+}
 /// For carrying a thing into another program with the mouse.
 fn carried(c: &Clip, whole: Vec<u8>) -> Result<IDataObject> {
     unsafe {
@@ -1063,6 +1083,16 @@ impl Clips {
         });
         "Deleted.".into()
     }
+    /// A secret that must not stay: gone for good, without a way back. True: it was here.
+    pub fn drop_text(&mut self, t: &str) -> bool {
+        let is = |c: &Clip| matches!(&c.thing, Thing::Text(x) if x.trim() == t);
+        if !self.all.iter().any(is) {
+            return false;
+        }
+        self.delete(is);
+        self.forget();
+        true
+    }
     /// A new group, with this thing in it.
     pub fn make(&mut self, id: Option<u64>) -> u32 {
         let g = self.groups.iter().map(|g| g.0).max().unwrap_or(0) + 1;
@@ -1335,7 +1365,7 @@ mod tests {
         c.pin(ids[0]);
         let left = |c: &Clips| -> Vec<usize> { (0..5).filter(|i| c.get(ids[*i]).is_some()).collect() };
         let r = Rect::new(0.0, 0.0, 1040.0, 434.0);
-        let mut b = crate::bar::Bar::new(false, &mut c);
+        let mut b = crate::bar::Bar::new(false, (92.0, 30.0), &mut c);
         let mut act = |a: Act, c: &mut Clips| b.act(&a, None, c, r);
         act(Act::Many(1), &mut c);
         // A second click takes it out again. A pinned thing goes too when you choose it.
@@ -1356,6 +1386,72 @@ mod tests {
         act(Act::Many(1), &mut c);
         act(Act::Many(3), &mut c);
         assert_eq!(left(&c), [0]);
+        fs::remove_dir_all(d).unwrap()
+    }
+    /// What File Explorer would do, without a mouse: files go onto the shelf by their real door, and out again.
+    #[test]
+    fn files_through_the_door() {
+        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+        let all = vec!["C:\\a\\Old notes.txt".to_string(), "D:\\کل.pdf".into()];
+        let o = carry_files(&all).unwrap();
+        let d = crate::bar::door();
+        let mut e = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        unsafe {
+            d.DragEnter(&o, Default::default(), POINTL::default(), &mut e).unwrap();
+            assert!(matches!(crate::ui::next(), Some(crate::ui::Ev::Near(true))));
+            // Never "move": after that File Explorer would delete them.
+            assert_eq!(e, DROPEFFECT_COPY);
+            d.Drop(&o, Default::default(), POINTL::default(), &mut e).unwrap();
+        }
+        assert!(matches!(crate::ui::next(), Some(crate::ui::Ev::Laid(v)) if v == all))
+    }
+    #[test]
+    fn a_secret_does_not_stay() {
+        let (mut c, d) = store("secret");
+        let (a, b) = (copy(&mut c, "hello"), copy(&mut c, " sk-0123456789abcdef\n"));
+        assert!(!c.drop_text("sk-0123"), "only the whole text");
+        assert!(c.drop_text("sk-0123456789abcdef"));
+        c.undo();
+        assert_eq!((c.get(a).is_some(), c.get(b).is_some()), (true, false));
+        flushed(&c);
+        assert_eq!(open_at(&d).all.len(), 1);
+        fs::remove_dir_all(d).unwrap()
+    }
+    #[test]
+    fn tools_beside_the_clipboard() {
+        use crate::notch::{Tab, TABS, TALK};
+        use std::time::{Duration, Instant};
+        let (mut c, d) = store("tabs");
+        copy(&mut c, "hello");
+        let mut b = crate::bar::Bar::new(true, (92.0, 30.0), &mut c);
+        b.act(&Act::Search, None, &mut c, Rect::default());
+        b.char('h');
+        assert!(b.stays() && b.types());
+        // In the timer you type a reminder. While it is there the notch stays.
+        b.turn(Tab::Time, &mut c);
+        assert!(!b.stays() && !b.types());
+        b.char('x');
+        assert!(b.stays() && b.types() && b.due.s == "x");
+        assert!(b.back() && !b.stays() && b.due.s.is_empty());
+        // Files over it hold it open too, and then it stays a moment.
+        b.turn(Tab::Files, &mut c);
+        b.hangs(true);
+        assert!(b.stays() && !b.types());
+        b.hangs(false);
+        assert!(!b.stays() && b.out_at.is_some());
+        // The volume needs no keyboard, and what you type there goes nowhere.
+        b.turn(Tab::Loud, &mut c);
+        b.char('x');
+        assert!(!b.stays() && !b.types() && b.sel == Some(Tab::Loud.act()));
+        // It shrank away from under the mouse: that is not leaving.
+        b.mouse(false);
+        assert!(b.out_at.unwrap() - Instant::now() > Duration::from_secs(2));
+        b.mouse(true);
+        b.mouse(false);
+        assert!(b.out_at.unwrap() - Instant::now() < Duration::from_millis(400));
+        b.turn(Tab::Clips, &mut c);
+        assert!(b.stays(), "your search is still there");
+        assert!(TABS.iter().all(|t| t.act() != TALK));
         fs::remove_dir_all(d).unwrap()
     }
     #[test]

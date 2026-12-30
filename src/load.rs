@@ -252,6 +252,18 @@ impl Load {
             Is::Bad(_) | Is::Have(..) | Is::Updating => return None,
         })
     }
+    /// For the notch: its name, how far it is in words, and in parts of 1. None: nothing is on its way.
+    pub fn row(&self) -> Option<(String, String, f32)> {
+        let (note, k) = match &self.is {
+            Is::Going(part, _, left) => {
+                let left = if *left > 0 { format!("{} left", time(*left)) } else { String::new() };
+                (both(&format!("{}%", part / 10), &left), *part as f32 / 1000.0)
+            }
+            Is::Joining => ("Almost done".into(), 1.0),
+            _ => return None,
+        };
+        Some((self.post.title.clone(), note, k))
+    }
     /// What is on your disk: the videos or the sound, and the photos.
     fn files(&self) -> Option<(&str, &str)> {
         match &self.is {

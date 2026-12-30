@@ -16,7 +16,7 @@ A calm space desktop for your Windows laptop: moving stars, a clock with the wea
 4. **Private.** Everything works offline. Only the weather uses the internet, and it sends only the place of your city.
 5. **Two languages.** English and Urdu work everywhere, also right to left. You took Arabic out on 25 December 2026.
 
-**Not in it:** a music player (only back, play and next for what already plays), Smart Island, Edge Light, Retro Look, animated taskbars and web technology. The voice assistant (OpenUltron) waits for later.
+**Not in it:** a music player (only back, play and next for what already plays), Smart Island, Edge Light, Retro Look, animated taskbars and web technology. The voice assistant came later, see the end.
 
 ## 2. How it is built
 
@@ -48,12 +48,15 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 | Start search | A list of all file names on disk, read only while Start is open. Text inside documents comes from Windows' own search |
 | Folders | A small list of groups. New files on the desktop show up by themselves |
 | Clipboard | Saved on disk and locked with a key that Windows keeps for your account. Keeps everything until you delete it. The Delete button deletes all except pinned, or only the copies you choose. Pause button |
+| Notch | One small window at the top middle that is always there. The pill, the voice assistant and the tools all grow out of the same place. Around the pill the windows below keep the mouse |
+| Voice assistant | A helper program listens only while you hold Win+Q, writes down what you said on this laptop, and ends. Simple sentences are understood here. The others go to GLM as text, with your own key |
 | Teleprompter | Moves at your own learned speed while you talk, stops when you stop, and the mouse wheel puts it right. Hidden from people when you share your screen |
 | Task manager | Asks Windows for the numbers directly. One line of history every 5 minutes, about 2 to 3 MB for 30 days. End task asks the app to close first |
 | Converter | Rust libraries for PDF, pictures, text and EPUB. Office files to PDF use your installed Office. Without Office, those choices do not show. Video and sound use the parts that Windows already has, and the graphics chip |
 | Downloads | yt-dlp and FFmpeg, which have to be on the laptop already. They run only during a download, with their own settings switched off. Photos of Instagram are fetched by Quanta itself |
 | Pointer | Given to Windows for this session only, so it costs almost nothing while running and Windows' own settings never change |
 | Weather | Open-Meteo: free for non-commercial use, no account, and it must be named in the app. One question gives the weather now, five days, sunrise and sunset |
+| Live cards | Public feeds, no key: NASA's Image of the Day, close asteroids from JPL, GitHub Trending of this week, three feeds of The Hindu. Each service has its own thread |
 | Games | Steam's own files on this laptop, no login: hours from `localconfig.vdf`, names and pictures from its cache. Other games are the ones Windows' Game Bar knows. Quanta counts their minutes itself, while their window is in front |
 
 ## 4. Risky parts: tested first
@@ -483,3 +486,57 @@ They replace the Roman watch. Both cards stand at the top right of the main scre
 4. The cards are drawn into one picture, and again only when something on them changes, so the moving stars cost no more than before.
 
 Limits: hours of games outside Steam count from the day this version runs. Minecraft counts as one game, because it runs inside Java.
+
+## Live cards (30 December 2026)
+
+Three cards on the main screen. Each has its own look, on Quanta's near-black.
+
+1. **NASA:** the biggest card, 460 x 330, in the middle at the bottom. A machine from the seventies in a dark case, with a clear, flat screen. "Photo" shows NASA's Image of the Day in its real colours. The arrows go through the last five pictures. "Rock" shows the next asteroid that passes within 0.05 times the way to the Sun: its name, when, and how many times as far as the Moon. The green numbers always show that time. The screen and "Open page" open the page at NASA. The small light is green while the card is fresh.
+2. **GitHub:** a sci-fi panel below the games, 285 x 110. It reads GitHub's own page "Trending this week" and lists up to 25 repos, the most new stars first, each with the skill it is about. Three show at a time. A click opens the repo.
+3. **News:** a marigold garland and a mandala, below GitHub, 285 x 299. The tabs India, World and Tech each hold the 20 newest headlines of The Hindu. Only stories from those parts of the paper count, and headlines with words of sport are left out. A click opens the story.
+
+- **Wheel:** over GitHub or the news it turns the list. GitHub stops at whole repos.
+- **Drawing:** the clock with the games, and each live card, are pictures of their own. Only the one that changed is drawn again, so a list that turns costs little.
+- **How often:** NASA every 3 hours, GitHub every hour, the news every 20 minutes. Only while you can see the desktop, and never during a full-screen game. "Refresh" in the desktop's menu asks at once.
+- **When it fails:** each service has its own thread, so one that is slow or gone changes nothing for the others. The card keeps what it had, says how old it is after an hour, and tries again after 20 seconds, later every 5 minutes.
+- **Switches:** Settings, "Live cards". A card that is off asks for nothing.
+- **Small screens:** the news gets shorter first, then GitHub goes, then the news. NASA gets smaller on a narrow screen, and goes below six tenths of its size.
+- **Moves:** a light on the edge of the GitHub card. It is drawn with the stars, so it stands still whenever the stars do.
+
+Limits: GitHub has no list of skills. Quanta finds the skill from the words a repo says about itself, so it can be wrong now and then. GitHub's page has no official interface: if GitHub changes it, the card keeps its last list until Quanta is changed too. NASA's "Astronomy Picture of the Day" interface did not answer on 30 December 2026, so Quanta uses NASA's Image of the Day. The Hindu allows personal, non-commercial use when it is named.
+
+## Notch and voice assistant (29 December 2026)
+
+A small pill hangs at the top middle. It is there when no window covers its place, or while focus time or a film runs. It never shows over a full-screen game or film.
+
+1. **Pill:** the logo, and the time that is left of your focus time or how long you film. It is drawn once a second while something runs, and not at all otherwise.
+2. **Tools:** point at the pill for 120 ms, or press Win+V. The tabs are Clipboard, Files, Downloads, Volume, Timer and Record. The body grows from the pill in 240 ms and goes back in 170 ms. It closes 350 ms after the mouse left it.
+3. **Voice assistant:** it is called Quanta, or what you choose. Hold Win+Q and talk, or tap it (under 300 ms) and type. Said in plain words, it opens apps and folders, moves the front window, changes desktops, volume, brightness and switches, plays and pauses, searches, converts, starts focus time, sets reminders, takes a screenshot and opens Quanta's own tools.
+4. **It asks first** before it deletes files, ends an app, or locks, sleeps, restarts or shuts down. What you confirm is exactly what it found when it asked. Deleting means the Recycle Bin.
+5. **Your key** is typed into a box that shows only dots. It is locked with Windows' own key for your account, and taken out of the clipboard history.
+
+Films and screen sharing do not see the notch while you film or while the voice assistant talks.
+
+Limits: English only. No sound wave while recording, because the recording helper sends no loudness. "Delete" and "make this a PDF" work with files selected in File Explorer. The ears need the engine and the model of the program Handy; without them you can type.
+
+### The new tabs
+
+1. **Files:** drag up to 10 files onto the notch, and drag them out again later. Quanta only remembers where they are. Nothing is moved or copied, and dragging out makes a copy.
+2. **Downloads:** what came into your Downloads folder in the last 24 hours, and Quanta's own downloads. A browser's unfinished file shows how big it is so far, because browsers do not tell how big it will be. "Clear list" deletes no file.
+3. **Volume:** the laptop and each app with a sound, with a mute button.
+4. **Reminders**, in the Timer tab: "Call home at 17:30", "in 10 minutes", "tomorrow at 9". They are kept locked for your account. When the time comes the notch opens, with a tone unless do not disturb is on. It never takes the keyboard, waits until a film or a game is over, and stays until you press Done. What was due while the laptop was off shows at the next start.
+
+### Quanta voice
+
+A window and a program of its own, so it takes no memory while it is closed. Usage and cost (counted on the laptop with the price of GLM-5.3 Flash), a monthly limit of $2 that you can change, the key, the name, the key to talk, the length of answers, and a history that is off until you want it. At the limit nothing more goes to GLM until the next month.
+
+## Moving backgrounds (29 December 2026)
+
+Right click on the stars, then Background. Four scenes: First light, Black hole, Meteor night and Nebula. The stars stay the default.
+
+1. Each scene is one small program for the graphics card in `src/scenes.hlsl`, compiled while Quanta is built.
+2. They draw 10 to 30 pictures a second, and nothing while a window covers them, the screen is off, or the laptop runs on its battery (that last one is a switch).
+3. "Follow the time of day" moves the sun and lets more meteors fall at night.
+4. Measured on the test laptop (RTX 4060, 1920 x 1080): 38 to 41 MB for the whole desktop, 8 to 10 % of the graphics card at rest speed. The stars alone: about 3 %.
+
+Without a graphics card only the stars can be chosen.

@@ -21,7 +21,8 @@ pub const OWN_TASKS: &str = "quanta:tasks";
 pub const OWN_POINTER: &str = "quanta:pointer";
 pub const OWN_CONVERTER: &str = "quanta:converter";
 pub const OWN_DOWNLOAD: &str = "quanta:download";
-pub const OWN: [(&str, &str); 7] = [
+pub const OWN_VOICE: &str = "quanta:voice";
+pub const OWN: [(&str, &str); 8] = [
     (OWN_SETTINGS, "Quanta settings"),
     (OWN_CLIPS, "Clipboard"),
     (OWN_PROMPTER, "Teleprompter"),
@@ -29,6 +30,7 @@ pub const OWN: [(&str, &str); 7] = [
     (OWN_POINTER, "Pointer"),
     (OWN_CONVERTER, "Converter"),
     (OWN_DOWNLOAD, crate::load::NAME),
+    (OWN_VOICE, crate::tune::TITLE),
 ];
 pub fn own(id: &str) -> bool {
     id.starts_with("quanta:")
@@ -58,6 +60,7 @@ pub fn own_icon(g: &Gfx, id: &str, x: f32, y: f32, size: f32, c: u32, dot: u32) 
             13.4,
         ),
         OWN_DOWNLOAD => (crate::load::ICON, 15.6, 5.2),
+        OWN_VOICE => ("M3.6 8.4v3.2M6.8 5.6v8.8M10 3.4v13.2M13.2 6.6v6.8M16.4 8.8v2.4", 16.4, 5.4),
         _ => (GEAR, 10.0, 10.0),
     };
     let k = size / 20.0;

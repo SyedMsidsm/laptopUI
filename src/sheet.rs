@@ -24,6 +24,9 @@ pub enum Want {
     /// Windows' own list of screens without a cable.
     Cast,
     Mail(crate::notify::Ask),
+    /// Another background. And: it follows the time of day, it stands still on battery.
+    Scene(u8),
+    Moves(bool, bool),
     // The menu of a logo
     Strip {
         key: String,

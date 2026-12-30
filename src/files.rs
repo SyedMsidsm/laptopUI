@@ -98,6 +98,44 @@ pub fn recycle(paths: &[String], owner: HWND) -> Result<Vec<IShellItem>> {
     }
 }
 
+/// The files that are selected in this window of File Explorer.
+// shortcut: a File Explorer that hangs holds up Quanta too, ask in a thread of its own when that ever happens
+pub fn selected(h: HWND) -> Vec<String> {
+    use windows::Win32::System::{Com::IServiceProvider, Variant::VARIANT};
+    let of = |d: windows::Win32::System::Com::IDispatch| -> Result<Vec<String>> {
+        unsafe {
+            let w: IWebBrowserApp = d.cast()?;
+            if w.HWND()?.0 as isize != h.0 as isize {
+                return Ok(vec![]);
+            }
+            let s: IServiceProvider = d.cast()?;
+            let b: IShellBrowser = s.QueryService(&SID_STopLevelBrowser)?;
+            let v = b.QueryActiveShellView()?;
+            // Each tab is a window of its own. You mean the one you see.
+            if !IsWindowVisible(v.GetWindow()?).as_bool() {
+                return Ok(vec![]);
+            }
+            let v: IFolderView = v.cast()?;
+            let a: IShellItemArray = v.Items(SVGIO_SELECTION)?;
+            let one = |i| {
+                let n = a.GetItemAt(i).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+                let t = n.to_string().ok();
+                CoTaskMemFree(Some(n.0.cast()));
+                t
+            };
+            Ok((0..a.GetCount()?).filter_map(one).collect())
+        }
+    };
+    let all = || -> Result<Vec<String>> {
+        unsafe {
+            let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+            let each = (0..all.Count()?).filter_map(|i| all.Item(&VARIANT::from(i)).ok());
+            Ok(each.filter_map(|d| of(d).ok()).find(|v| !v.is_empty()).unwrap_or_default())
+        }
+    };
+    all().unwrap_or_default()
+}
+
 // ---- Copy and move
 /// One file on its way: from, into which folder, and its name there. An empty name keeps the old one.
 pub type Way = (String, String, String);

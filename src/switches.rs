@@ -26,6 +26,7 @@ pub struct Voice {
     /// The program file. Empty: the sounds of Windows itself.
     pub file: String,
     pub v: u8,
+    pub mute: bool,
 }
 /// Every program that has a sound open on the output you use, with its own volume.
 fn each(mut f: impl FnMut(String, &ISimpleAudioVolume)) -> Result<()> {
@@ -65,8 +66,10 @@ pub fn voices() -> Vec<Voice> {
     let _ = each(|file, s| {
         // One app often has several sounds open. It is one row, and as loud as its loudest.
         let n = unsafe { s.GetMasterVolume() }.map_or(0, |x| (x * 100.0).round() as u8);
+        let mute = unsafe { s.GetMute() }.is_ok_and(|m| m.as_bool());
         if let Some(x) = v.iter_mut().find(|x| x.file == file) {
             x.v = x.v.max(n);
+            x.mute &= mute;
             return;
         }
         let name = if file.is_empty() {
@@ -74,7 +77,7 @@ pub fn voices() -> Vec<Voice> {
         } else {
             describe(&file)
         };
-        v.push(Voice { name, file, v: n })
+        v.push(Voice { name, file, v: n, mute })
     });
     v.sort_by_key(|v| (v.file.is_empty(), v.name.to_lowercase()));
     v
@@ -83,6 +86,13 @@ pub fn loud(file: &str, v: u8) {
     let _ = each(|f, s| {
         if f == file {
             let _ = unsafe { s.SetMasterVolume(v as f32 / 100.0, std::ptr::null()) };
+        }
+    });
+}
+pub fn hush(file: &str, on: bool) {
+    let _ = each(|f, s| {
+        if f == file {
+            let _ = unsafe { s.SetMute(on, std::ptr::null()) };
         }
     });
 }

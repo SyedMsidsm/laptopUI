@@ -209,6 +209,10 @@ impl Shot {
         self.dirty = true;
         None
     }
+    /// Not a picture: a film, when there can be one.
+    pub fn film(&mut self) {
+        self.act(&VIDEO);
+    }
     /// Tab.
     pub fn other(&mut self) {
         self.act(if self.video { &PHOTO } else { &VIDEO });

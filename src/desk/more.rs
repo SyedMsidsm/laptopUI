@@ -48,7 +48,7 @@ pub struct More {
     /// Until when you can say that you see the changed screens.
     screens: Option<Instant>,
     shot: Option<crate::shot::Shot>,
-    film: Option<crate::record::Film>,
+    pub film: Option<crate::record::Film>,
     pub load: crate::load::Shared,
     /// The picture is on its way to the disk.
     pub shooting: Option<std::sync::mpsc::Receiver<(Option<PathBuf>, bool)>>,
@@ -58,6 +58,14 @@ pub struct More {
     pub letting: Option<std::sync::mpsc::Receiver<String>>,
     /// The drives there are.
     pub letters: Option<u32>,
+}
+/// The name of a new picture or film: what it is, and when it was made.
+pub fn named(what: &str) -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{what} {}-{:02}-{:02} {:02}.{:02}.{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
 }
 /// A window asks for you: its mark blinks three times.
 pub fn blink(t: &Instant) -> f32 {
@@ -497,7 +505,15 @@ impl Desk {
     pub fn shoots(&self) -> bool {
         self.more.shot.is_some()
     }
-    fn on_shot(&mut self, e: Ev) -> Result<Option<Ev>> {
+    /// You choose an area or a window, and then it is filmed.
+    pub fn choose_film(&mut self) -> Result<()> {
+        self.on_shot(Ev::Hot(SHOT))?;
+        if let Some(s) = &mut self.more.shot {
+            s.film()
+        }
+        Ok(())
+    }
+    pub fn on_shot(&mut self, e: Ev) -> Result<Option<Ev>> {
         let Some(s) = &mut self.more.shot else {
             if matches!(e, Ev::Hot(SHOT)) {
                 let s = crate::shot::Shot::new(
@@ -563,12 +579,7 @@ impl Desk {
         keys::PANEL.store(self.has_panel() || self.has_more(), SeqCst);
         self.give_back_mine();
         if let Some((r, i)) = done {
-            let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-            let n = format!(
-                "{} {}-{:02}-{:02} {:02}.{:02}.{:02}",
-                if i.is_some() { "Screenshot" } else { "Recording" },
-                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-            );
+            let n = named(if i.is_some() { "Screenshot" } else { "Recording" });
             let Some(i) = i else {
                 return self.film(&r, &n).map(|_| None);
             };
@@ -582,7 +593,7 @@ impl Desk {
         Ok(None)
     }
     /// Records this part of the screen.
-    fn film(&mut self, r: &RECT, name: &str) -> Result<()> {
+    pub fn film(&mut self, r: &RECT, name: &str) -> Result<()> {
         use crate::{record::Film, shot};
         let at = POINT {
             x: (r.left + r.right) / 2,
@@ -1206,6 +1217,16 @@ impl Desk {
                     apps::run(&file, &args, &place)
                 }
                 Want::Mail(a) => self.mail.ask(a),
+                Want::Scene(n) => {
+                    self.set.scene = n;
+                    self.set.save();
+                    self.scenes()
+                }
+                Want::Moves(follow, rest) => {
+                    (self.set.follow, self.set.rest) = (follow, rest);
+                    self.set.save();
+                    self.scenes()
+                }
                 Want::Focus(a) => {
                     if let Some(p) = &mut self.panel {
                         p.focus = Some(a)

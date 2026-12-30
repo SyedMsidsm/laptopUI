@@ -235,7 +235,7 @@ fn now(c: &City) -> Option<Now> {
     )?;
     read(&t)
 }
-fn read(t: &str) -> Option<Now> {
+pub fn read(t: &str) -> Option<Now> {
     let j = JsonObject::Parse(&HSTRING::from(t)).ok()?;
     let c = j.GetNamedObject(h!("current")).ok()?;
     let n = |k: &HSTRING| c.GetNamedNumber(k).ok();
@@ -277,6 +277,18 @@ fn get(host: PCWSTR, path: &str) -> Option<String> {
 }
 /// Over a safe connection. None: it did not work, or there are more bytes than `most`.
 pub fn load(host: PCWSTR, path: &str, most: usize) -> Option<Vec<u8>> {
+    let (code, all) = send(host, path, None, most, 8000)?;
+    (code == 200).then_some(all)
+}
+/// `post`: lines for the head, and what to send. It follows no other address then, so a key in the head goes nowhere else.
+/// Gives the answer's number, like 200, and the answer. `wait`: milliseconds.
+pub fn send(
+    host: PCWSTR,
+    path: &str,
+    post: Option<(&str, &[u8])>,
+    most: usize,
+    wait: i32,
+) -> Option<(u32, Vec<u8>)> {
     let ok = |h: *mut c_void| (!h.is_null()).then_some(Open(h));
     unsafe {
         let me = ok(WinHttpOpen(
@@ -286,18 +298,30 @@ pub fn load(host: PCWSTR, path: &str, most: usize) -> Option<Vec<u8>> {
             None,
             0,
         ))?;
-        WinHttpSetTimeouts(me.0, 8000, 8000, 8000, 8000).ok()?;
+        WinHttpSetTimeouts(me.0, 8000, 8000, wait, wait).ok()?;
         let to = ok(WinHttpConnect(me.0, host, INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let q = ok(WinHttpOpenRequest(
             to.0,
-            w!("GET"),
+            if post.is_some() { w!("POST") } else { w!("GET") },
             &HSTRING::from(path),
             None,
             None,
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        WinHttpSendRequest(q.0, None, None, 0, 0, 0).ok()?;
+        if let Some((head, body)) = post {
+            let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
+            WinHttpSetOption(Some(q.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&never)).ok()?;
+            let head: Vec<u16> = head.encode_utf16().collect();
+            let n = body.len() as u32;
+            WinHttpSendRequest(q.0, Some(&head), Some(body.as_ptr().cast()), n, n, 0).ok()?;
+        } else {
+            // Some servers ask whether you have a certificate of your own. Quanta has none, and without this answer Windows gives up.
+            let _ = WinHttpSetOption(Some(q.0), WINHTTP_OPTION_CLIENT_CERT_CONTEXT, None);
+            // Packed pages travel ten times faster. Only gzip: Open-Meteo's other way of packing is one that Windows cannot open.
+            let _ = WinHttpSetOption(Some(q.0), WINHTTP_OPTION_DECOMPRESSION, Some(&WINHTTP_DECOMPRESSION_FLAG_GZIP.to_ne_bytes()));
+            WinHttpSendRequest(q.0, None, None, 0, 0, 0).ok()?;
+        }
         WinHttpReceiveResponse(q.0, std::ptr::null_mut()).ok()?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(
@@ -309,16 +333,13 @@ pub fn load(host: PCWSTR, path: &str, most: usize) -> Option<Vec<u8>> {
             std::ptr::null_mut(),
         )
         .ok()?;
-        if code != 200 {
-            return None;
-        }
         let mut all = vec![];
         let mut b = [0u8; 8192];
         loop {
             let mut n = 0;
             WinHttpReadData(q.0, b.as_mut_ptr().cast(), b.len() as u32, &mut n).ok()?;
             if n == 0 {
-                return Some(all);
+                return Some((code, all));
             }
             all.extend(&b[..n as usize]);
             if all.len() > most {
@@ -353,6 +374,16 @@ mod tests {
         assert_eq!(read("{}"), None);
         assert_eq!(n.days, [None; 5]);
         assert_eq!(escape("New York&x="), "New%20York%26x%3D")
+    }
+    /// By hand, with the real internet: each service that the shared loader asks packs its answers in its own way.
+    #[test]
+    #[ignore]
+    fn looks_at_the_real_weather() {
+        let c = City::new("London", "", 51.5, -0.12).unwrap();
+        let n = now(&c).unwrap();
+        println!("{} degrees, {} days", n.warm, n.days.iter().flatten().count());
+        assert!(n.days.iter().flatten().count() >= 4);
+        assert!(!find("London").unwrap().is_empty())
     }
     #[test]
     fn days_and_the_sun() {

@@ -11,10 +11,10 @@ use std::{
 };
 use windows::Win32::{Foundation::*, Media::Audio::*, UI::WindowsAndMessaging::PostMessageW};
 
-const RATE: u32 = 16_000;
+pub const RATE: u32 = 16_000;
 /// 10 milliseconds.
 const FRAME: usize = 160;
-const PIECE: usize = 800;
+pub const PIECE: usize = 800;
 const PIECES: usize = 16;
 /// The microphone did not open.
 pub const DEAF: u8 = 255;
@@ -23,7 +23,7 @@ pub const NONE: u8 = 254;
 
 /// How loud each 10 milliseconds were, between 300 and 3000 Hz, where voices are.
 #[derive(Default)]
-struct Ear {
+pub struct Ear {
     lo: f64,
     hi: f64,
     prev: f64,
@@ -31,7 +31,7 @@ struct Ear {
     n: usize,
 }
 impl Ear {
-    fn hear(&mut self, pcm: &[i16], mut out: impl FnMut(f32)) {
+    pub fn hear(&mut self, pcm: &[i16], mut out: impl FnMut(f32)) {
         let a = 1.0 - (-TAU * 3000.0 / RATE as f64).exp();
         let b = (-TAU * 300.0 / RATE as f64).exp();
         for s in pcm {
@@ -116,13 +116,18 @@ pub fn listen(test: Option<std::ffi::OsString>) {
         }
         return;
     }
-    let say = |b| {
-        let _ = std::io::stdout().write_all(&[b]);
-        std::process::exit(1)
-    };
-    let deaf = || say(DEAF);
+    let mut ear = Ear::default();
+    let bad = mic(|pcm| {
+        ear.hear(pcm, &mut frame);
+        true
+    });
+    let _ = std::io::stdout().write_all(&[bad]);
+    std::process::exit(1)
+}
+/// Gives what the microphone hears, 50 milliseconds at a time, until `on` says false. Then 0, otherwise DEAF or NONE.
+pub fn mic(mut on: impl FnMut(&[i16]) -> bool) -> u8 {
     if unsafe { waveInGetNumDevs() } == 0 {
-        say(NONE)
+        return NONE;
     }
     let f = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -133,14 +138,13 @@ pub fn listen(test: Option<std::ffi::OsString>) {
         wBitsPerSample: 16,
         cbSize: 0,
     };
-    let mut ear = Ear::default();
     let mut bufs = vec![vec![0i16; PIECE]; PIECES];
     let mut heads = vec![WAVEHDR::default(); PIECES];
     let size = size_of::<WAVEHDR>() as u32;
     unsafe {
         let mut mic = HWAVEIN::default();
         if waveInOpen(Some(&mut mic), WAVE_MAPPER, &f, None, None, CALLBACK_NULL) != 0 {
-            deaf()
+            return DEAF;
         }
         for (h, b) in heads.iter_mut().zip(&mut bufs) {
             h.lpData = windows::core::PSTR(b.as_mut_ptr().cast());
@@ -148,8 +152,14 @@ pub fn listen(test: Option<std::ffi::OsString>) {
             waveInPrepareHeader(mic, h, size);
             waveInAddBuffer(mic, h, size);
         }
+        let end = |code| {
+            // Windows must let go of the pieces before they are freed.
+            waveInReset(mic);
+            waveInClose(mic);
+            code
+        };
         if waveInStart(mic) != 0 {
-            deaf()
+            return end(DEAF);
         }
         let mut k = 0;
         let mut still = 0;
@@ -159,16 +169,18 @@ pub fn listen(test: Option<std::ffi::OsString>) {
             while (&raw const heads[k].dwFlags).read_volatile() & WHDR_DONE != 0 {
                 still = 0;
                 let n = heads[k].dwBytesRecorded as usize / 2;
-                ear.hear(&bufs[k][..n], &mut frame);
+                if !on(&bufs[k][..n]) {
+                    return end(0);
+                }
                 bufs[k].fill(0);
                 if waveInAddBuffer(mic, &mut heads[k], size) != 0 {
-                    deaf()
+                    return end(DEAF);
                 }
                 k = (k + 1) % PIECES
             }
             // The microphone was pulled out.
             if still > 80 {
-                deaf()
+                return end(DEAF);
             }
         }
     }

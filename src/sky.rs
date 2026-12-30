@@ -1,6 +1,7 @@
 //! The space behind everything: stars that drift sideways, and the cards on the right of the main screen.
 use crate::{
     gfx::*,
+    scene::Scene,
     side::{Facts, Side},
 };
 use std::{rc::Rc, time::Instant};
@@ -202,6 +203,8 @@ pub fn light() -> f32 {
 pub struct Sky {
     pub surface: Surface,
     stars: Option<Stars>,
+    /// What moves here instead of the stars.
+    back: Option<Scene>,
     pub side: Option<Side>,
     began: Instant,
 }
@@ -210,35 +213,53 @@ impl Sky {
         let (w, h) = surface.size();
         Sky {
             stars: Stars::sky(g, w, h),
+            back: None,
             side: main.then(Side::default),
             surface,
             began: Instant::now(),
         }
     }
+    /// Another background, 0 for the stars.
+    pub fn choose(&mut self, g: &Gfx, n: u8) {
+        if self.back.as_ref().map_or(0, |b| b.kind) != n {
+            self.back = Scene::new(g, n, self.surface.w as u32, self.surface.h as u32);
+            self.began = Instant::now()
+        }
+    }
+    /// `moved`: the background goes on. `hour`: the time of day it shows.
     pub fn draw(
         &mut self,
         g: &Rc<Gfx>,
         drift: f32,
         still: bool,
         facts: Option<&Facts>,
+        moved: bool,
+        hour: Option<f32>,
     ) -> windows::core::Result<()> {
-        let (w, _) = self.surface.size();
+        let (w, h) = self.surface.size();
+        if let Some(b) = self.back.as_ref().filter(|_| moved) {
+            b.draw(drift, hour)
+        }
         if let (Some(s), Some(f)) = (&mut self.side, facts) {
-            s.face(g, self.surface.scale, w, f)
+            s.face(g, self.surface.scale, (w, h), f)
         }
         let a = if still {
             1.0
         } else {
             (self.began.elapsed().as_secs_f32() / 1.2).min(1.0)
         };
-        let (stars, side) = (&self.stars, &self.side);
+        // The hours go by, but the number stays small enough to be exact.
+        let t = (!still).then(|| (self.began.elapsed().as_millis() % 3_600_000) as f32 / 1000.0);
+        let (stars, side, back) = (&self.stars, &self.side, &self.back);
         self.surface.draw(false, |_| {
             g.fill(Rect::new(0.0, 0.0, 1e4, 1e4), (SPACE, 1.0));
-            if let Some(s) = stars {
+            if let Some(b) = back {
+                g.behind(&b.pic, Rect::new(0.0, 0.0, w, h), a)
+            } else if let Some(s) = stars {
                 s.draw(g, drift, a)
             }
             if let Some(s) = side {
-                s.draw(g, a)
+                s.draw(g, a, t)
             }
         })
     }

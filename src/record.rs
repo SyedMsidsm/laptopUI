@@ -592,14 +592,14 @@ fn roll(
 // ---- The desktop's side of it
 /// Its own number, so that a screen reader's press can't mean something else.
 const BAR: u8 = 240;
-const PAUSE: Act = Act::Do(BAR, 0);
-const STOP: Act = Act::Do(BAR, 1);
+pub const PAUSE: Act = Act::Do(BAR, 0);
+pub const STOP: Act = Act::Do(BAR, 1);
 const WIDE: f32 = 214.0;
 const HIGH: f32 = 50.0;
 /// Room for its shadow.
 const EDGE: f32 = 16.0;
-#[derive(Clone, Copy, PartialEq)]
-enum Is {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Is {
     Opening,
     Rolling,
     Resting,
@@ -623,8 +623,10 @@ pub struct Film {
     dirty: bool,
     /// The seconds on the bar.
     shown: u64,
+    /// The notch shows it, so the bar is not there.
+    quiet: bool,
 }
-fn span(s: u64) -> String {
+pub fn span(s: u64) -> String {
     if s < 3600 {
         format!("{}:{:02}", s / 60, s % 60)
     } else {
@@ -707,6 +709,7 @@ impl Film {
             down: None,
             dirty: true,
             shown: 0,
+            quiet: false,
         })
     }
     pub fn window(&self) -> isize {
@@ -719,6 +722,25 @@ impl Film {
             Duration::ZERO
         };
         self.had + now
+    }
+    /// How many seconds there are, and what it does.
+    pub fn now(&self) -> (u64, Is) {
+        (self.long().as_secs(), self.is)
+    }
+    /// When the next second begins.
+    pub fn turns(&self) -> Option<Instant> {
+        let part = Duration::from_nanos(self.long().subsec_nanos() as u64);
+        (self.is == Is::Rolling).then(|| Instant::now() + Duration::from_millis(1002) - part)
+    }
+    /// The notch shows the film, or the small bar has to.
+    pub fn quiet(&mut self, on: bool) {
+        if self.quiet != on {
+            self.quiet = on;
+            self.dirty = true;
+            if on {
+                self.s.hide()
+            }
+        }
     }
     /// The helper records now.
     pub fn on(&mut self) {
@@ -789,12 +811,11 @@ impl Film {
         if self.dirty {
             return Some(Instant::now() + Duration::from_millis(8));
         }
-        let part = Duration::from_nanos(self.long().subsec_nanos() as u64);
-        (self.is == Is::Rolling).then(|| Instant::now() + Duration::from_millis(1002) - part)
+        self.turns().filter(|_| !self.quiet)
     }
     pub fn draw(&mut self, flow: &mut Flow) -> Result<()> {
         let s = self.long().as_secs();
-        if !std::mem::take(&mut self.dirty) && self.shown == s {
+        if !std::mem::take(&mut self.dirty) && self.shown == s || self.quiet {
             return Ok(());
         }
         self.shown = s;

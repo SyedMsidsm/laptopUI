@@ -4,6 +4,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const SUN: &str = "M10 6.6a3.4 3.4 0 1 0 0 6.8a3.4 3.4 0 1 0 0-6.8zM10 2.6v1.6M10 15.8v1.6M2.6 10h1.6M15.8 10h1.6M4.8 4.8l1.1 1.1M14.1 14.1l1.1 1.1M4.8 15.2l1.1-1.1M14.1 5.9l1.1-1.1";
 pub const WAVE: &str = "M2.9 8.3a10 10 0 0 1 14.2 0M5.7 11.3a6 6 0 0 1 8.6 0M10 14.9v.1";
+pub const CABLE: &str = "M4.6 3.4h10.8a1.4 1.4 0 0 1 1.4 1.4v10.4a1.4 1.4 0 0 1-1.4 1.4H4.6a1.4 1.4 0 0 1-1.4-1.4V4.8a1.4 1.4 0 0 1 1.4-1.4zM6.2 13.4V9.4h1.9V7h3.8v2.4h1.9v4z";
 const BLUE: &str = "M6 6.6l7.6 6.6L10 16.4V3.6l3.6 3.2L6 13.4";
 const LOCK: &str = "M5.2 9.2h9.6v7H5.2zM7 9.2V6.8a3 3 0 0 1 6 0v2.4";
 const BOX: &str = "M6.2 3h7.6A1.2 1.2 0 0 1 15 4.2v11.6a1.2 1.2 0 0 1-1.2 1.2H6.2A1.2 1.2 0 0 1 5 15.8V4.2A1.2 1.2 0 0 1 6.2 3zM10 8.8a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 0 0 0-5.4zM10 6v.1";
@@ -422,7 +423,7 @@ impl Quick {
     pub fn height(&self, f: &Facts, most: f32) -> f32 {
         match self.side {
             Side::Main => (self.head(f) + self.body(f) + 57.0).min(most),
-            Side::Settings => 64.0 + CITY + 6.0 * FLIP + self.wall(f) + self.end() + 10.0,
+            Side::Settings => 64.0 + CITY + 7.0 * FLIP + self.wall(f) + self.end() + 10.0,
             Side::First => TITLE + CITY + 5.0 * FLIP + self.wall(f) + 98.0,
         }
     }
@@ -1002,6 +1003,25 @@ impl Quick {
             p.switch(act, x + w - 44.0, y + 18.0, name, on, GREEN);
             y += FLIP
         }
+        if !first {
+            line(y);
+            words("Live cards", y + 10.0, 13.5, INK);
+            words("On your desktop.", y + 31.0, 12.5, DIM);
+            let mut right = x + w;
+            for (i, name) in crate::live::NAMES.into_iter().enumerate().rev() {
+                let (on, wide) = (f.set.live[i], g.width(name, 12.5, 400) + 32.0);
+                right -= wide;
+                let r = Rect::new(right, y + 16.0, wide, 30.0);
+                right -= 6.0;
+                let l = p.item(Act::Do(LIVE, i), r, &format!("{name} card"), Kind::Switch(on));
+                g.pill(r, 10.0, (WHITE, if on { 0.13 } else { 0.03 } + 0.06 * l));
+                g.frame(r, 10.0, 1.0, (WHITE, 0.12));
+                g.dot(r.x + 12.0, r.y + 15.0, 2.6, if on { (GREEN, 1.0) } else { (WHITE, 0.25) });
+                let c = if on { INK } else { DIM };
+                g.text(name, Rect::new(r.x + 20.0, r.y, wide - 20.0, 30.0), 12.5, 400, Align::Left, (c, 1.0))
+            }
+            y += FLIP
+        }
         if f.wall {
             line(y);
             g.icon(
@@ -1081,6 +1101,7 @@ pub const CARDS: u8 = 1;
 pub const LOCKED: u8 = 2;
 pub const PAINTED: u8 = 3;
 pub const RECENT: u8 = 4;
+pub const LIVE: u8 = 5;
 fn inside(b: Rect) -> Rect {
     Rect::new(b.x + 13.0, b.y, b.w - 26.0, b.h)
 }

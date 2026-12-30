@@ -14,6 +14,7 @@ pub enum Do {
     Refresh,
     /// It is made: show it in Folders.
     Made(PathBuf),
+    Back,
     Display,
     Personal,
     Settings,
@@ -39,7 +40,7 @@ pub struct Spot {
 }
 pub const WIDE: f32 = 236.0;
 /// The first page is the tallest.
-pub const TALL: f32 = 276.0;
+pub const TALL: f32 = 310.0;
 const MORE: &str = "M7.6 4.8L12.8 10l-5.2 5.2";
 const BACK: &str = "M12.4 4.8L7.2 10l5.2 5.2";
 struct Row {
@@ -81,7 +82,8 @@ impl Spot {
                     row("Sort by", true, false, false),
                     row("Refresh", false, false, false),
                     row("New", true, false, true),
-                    row("Display settings", false, false, true),
+                    row("Background", false, false, true),
+                    row("Display settings", false, false, false),
                     row("Personalize", false, false, false),
                     row("Quanta settings", false, false, false),
                 ];
@@ -167,8 +169,9 @@ impl Spot {
             (Side::Main, 1) => self.side = Side::Sort,
             (Side::Main, 2) => return Some(Do::Refresh),
             (Side::Main, 3) => self.side = Side::New,
-            (Side::Main, 4) => return Some(Do::Display),
-            (Side::Main, 5) => return Some(Do::Personal),
+            (Side::Main, 4) => return Some(Do::Back),
+            (Side::Main, 5) => return Some(Do::Display),
+            (Side::Main, 6) => return Some(Do::Personal),
             (Side::Main, _) => return Some(Do::Settings),
             (_, 0) => {
                 self.back();

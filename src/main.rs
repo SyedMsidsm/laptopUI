@@ -2,13 +2,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod access;
 mod apps;
+mod assist;
+mod back;
 mod bar;
 mod bits;
+mod cards;
 mod clips;
 mod convert;
 mod cursor;
 mod deep;
 mod desk;
+mod drawer;
 mod emoji;
 mod fetch;
 mod files;
@@ -17,12 +21,15 @@ mod flip;
 mod folders;
 mod games;
 mod gfx;
+mod hear;
 mod jump;
 mod keys;
 mod lines;
+mod live;
 mod load;
 mod media;
 mod names;
+mod notch;
 mod notify;
 mod office;
 mod paper;
@@ -34,10 +41,12 @@ mod pointer;
 mod prompt;
 mod quick;
 mod recent;
+mod remind;
 mod record;
 mod ring;
 mod run;
 mod safety;
+mod scene;
 mod screens;
 mod setup;
 mod sheet;
@@ -55,6 +64,7 @@ mod sys;
 mod tasks;
 mod time;
 mod tray;
+mod tune;
 mod ui;
 mod voice;
 mod watch;
@@ -97,6 +107,18 @@ fn main() {
         (Some("voice"), Some(desktop)) => {
             safety::end_with(desktop);
             voice::listen(std::env::var_os("QUANTA_VOICE"))
+        }
+        // The helper that hears what you say to Quanta.
+        (Some("hear"), Some(desktop)) => {
+            safety::end_with(desktop);
+            hear::helper()
+        }
+        // The window "Quanta voice".
+        (Some("tune"), Some(desktop)) => {
+            safety::end_with(desktop);
+            if let Err(e) = tune::run() {
+                eprintln!("{e}")
+            }
         }
         // The helper that converts files. It ends when the desktop stops talking to it.
         (Some("convert"), _) => convert::helper(),

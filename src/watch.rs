@@ -278,6 +278,10 @@ fn born(h: &Shut) -> u64 {
     let _ = unsafe { GetProcessTimes(h.0, a, b, c, d) };
     (t[0].dwHighDateTime as u64) << 32 | t[0].dwLowDateTime as u64
 }
+/// When the process with this number began. 0: there is none, or Windows does not say.
+pub fn began(pid: u32) -> u64 {
+    open(pid, PROCESS_QUERY_LIMITED_INFORMATION).map_or(0, |h| born(&h))
+}
 /// How long this process has been running.
 pub fn age(pid: u32) -> Option<Duration> {
     let b = born(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?);

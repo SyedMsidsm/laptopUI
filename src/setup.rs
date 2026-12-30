@@ -31,6 +31,12 @@ pub struct Settings {
     /// Films of the screen take the laptop's sound and your microphone.
     pub sound: bool,
     pub mic: bool,
+    /// What moves behind the desktop, its place in scene::NAMES. It follows the time of day, and stands still on battery.
+    pub scene: u8,
+    pub follow: bool,
+    pub rest: bool,
+    /// The live cards on your desktop: NASA, GitHub and the news.
+    pub live: [bool; 3],
 }
 pub const SIZES: [&str; 3] = ["Large icons", "Medium icons", "Small icons"];
 pub const SORTS: [&str; 4] = ["Name", "Date", "Type", "Size"];
@@ -50,12 +56,17 @@ impl Settings {
             (!self.recent, "no recent"),
             (!self.sound, "no sound"),
             (self.mic, "mic"),
+            (!self.follow, "no follow"),
+            (!self.rest, "no rest"),
+            (!self.live[0], "no nasa"),
+            (!self.live[1], "no github"),
+            (!self.live[2], "no news"),
         ] {
             if on {
                 s += &format!("{name}\n")
             }
         }
-        s + &format!("size\t{}\nsort\t{}\n", self.size, self.sort)
+        s + &format!("size\t{}\nsort\t{}\nscene\t{}\n", self.size, self.sort, self.scene)
     }
     fn parse(s: &str) -> Settings {
         let mut x = Settings {
@@ -70,6 +81,10 @@ impl Settings {
             recent: true,
             sound: true,
             mic: false,
+            scene: 0,
+            follow: true,
+            rest: true,
+            live: [true; 3],
         };
         let small =
             |v: &str, most: usize, d| v.parse().ok().filter(|n| (*n as usize) < most).unwrap_or(d);
@@ -88,6 +103,12 @@ impl Settings {
                 ["no recent"] => x.recent = false,
                 ["no sound"] => x.sound = false,
                 ["mic"] => x.mic = true,
+                ["no follow"] => x.follow = false,
+                ["no rest"] => x.rest = false,
+                ["no nasa"] => x.live[0] = false,
+                ["no github"] => x.live[1] = false,
+                ["no news"] => x.live[2] = false,
+                ["scene", v] => x.scene = small(v, crate::scene::NAMES.len(), 0),
                 ["size", v] => x.size = small(v, SIZES.len(), 1),
                 ["sort", v] => x.sort = small(v, SORTS.len(), 0),
                 _ => {}
@@ -401,7 +422,7 @@ mod tests {
     #[test]
     fn settings_file() {
         let old = Settings::parse("search all\n");
-        assert!(old.whole && !old.met && old.city.is_none() && old.size == 1);
+        assert!(old.whole && !old.met && old.city.is_none() && old.size == 1 && old.live == [true; 3]);
         assert!(!Settings::parse("search own\n").whole);
         let s = Settings {
             recent: false,
@@ -415,11 +436,15 @@ mod tests {
             green: true,
             sound: false,
             mic: true,
+            scene: 2,
+            follow: false,
+            rest: false,
+            live: [false, true, false],
         };
         assert_eq!(s.city.as_ref().unwrap().name, "New York");
         assert_eq!(Settings::parse(&s.text()), s);
-        let odd = Settings::parse("city\ta\tb\tx\t1\nsize\t9\nsort\t-1\nwhat\n");
-        assert_eq!((odd.city, odd.size, odd.sort), (None, 1, 0));
+        let odd = Settings::parse("city\ta\tb\tx\t1\nsize\t9\nsort\t-1\nscene\t9\nwhat\n");
+        assert_eq!((odd.city, odd.size, odd.sort, odd.scene), (None, 1, 0, 0));
         assert!(Settings::parse("city\ta\tb\t91\t1\n").city.is_none());
     }
     #[test]

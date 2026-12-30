@@ -147,6 +147,8 @@ pub enum Act {
     Open,
     /// One of your games on the desktop.
     Play(usize),
+    /// Something on the live cards below the games.
+    Live(crate::live::Hit),
     /// The line at the foot of the strip: all windows away, or back.
     Bare,
     /// For the smaller panels in sheet.rs: which list, and which one in it.
@@ -196,6 +198,9 @@ pub enum Ev {
     /// A file hangs over the task manager, or not any more.
     Hang(bool),
     Dropped(String),
+    /// Files hang over the notch, or not any more. And they are let go there.
+    Near(bool),
+    Laid(Vec<String>),
     /// Another program shows the picture of something you drag.
     Drag,
     /// Files hang over the ring, move over it, leave it, or are let go. None: it is no file.

@@ -2,12 +2,16 @@
 
 # Quanta
 
-A calm, light space desktop for Windows 11: moving stars, a clock with the weather, the games you play most, and one thin strip on the left in place of the taskbar. One program, written in Rust, with no web technology and no ready-made UI kit.
+A calm, light space desktop for Windows 11: moving stars or a space scene, a clock with the weather, the games you play most, live cards for space, code and news, and one thin strip on the left in place of the taskbar. One program, written in Rust, with no web technology and no ready-made UI kit.
 
 > **Early and personal.** Quanta was built for one laptop (Windows 11, build 26200, one 1080p screen). It hides the Windows taskbar while it runs and brings it back when it ends. Try it on a computer where a surprise is no problem.
 
 ## What it has
 
+- **Notch:** a small pill at the top of the screen. It shows your focus time or the running film, and grows into the clipboard, a shelf for files, today's downloads, the volume of each app, timer and reminders, and the screen recorder.
+- **Voice assistant:** hold Win+Q, talk, let go. Or tap Win+Q and type. It opens apps and folders, moves windows, changes volume and brightness, starts focus time, sets reminders, finds files and more. It asks before it deletes, ends or shuts down anything. English only. Its own window, "Quanta voice", shows what you used and holds your choices.
+- **Backgrounds:** the stars, or one of four moving space scenes: a sunrise over a planet, a black hole, a night of meteors, a nebula. They stop when a window covers them, and on battery.
+- **Live cards:** a retro machine at the bottom of the screen with NASA's pictures of the day and the next close asteroid. Below your games, the repos that boom on GitHub this week with their skills, and news from India, the world and technology. Turn the wheel over them for more. No key and no account. Each card can be switched off.
 - **Strip:** open and pinned apps with live previews, menus, download bars and number signs. A sign shows which app uses the microphone or the camera. Other screens get a strip too.
 - **Start and search:** apps, files, text inside documents, settings and sums. Groups of pinned apps, recent files, and a picture of the file you point at.
 - **Windows and desktops:** its own Alt+Tab, Win+Tab and side-by-side layouts.
@@ -39,7 +43,7 @@ Turn it off, and the Windows taskbar comes back:
 ## What stays the same
 
 - **Your files stay yours.** Delete means Recycle Bin, and the converter always makes a new file.
-- **Private.** There is no account and nothing is measured. The weather comes from [Open-Meteo](https://open-meteo.com), and only the place of the city you chose is sent. The hours of your games are read from Steam's own file on your laptop, and stay there. A download goes to YouTube or Instagram, only when you click it, without your login. "Search the web" opens your own browser.
+- **Private.** There is no account and nothing is measured. The weather comes from [Open-Meteo](https://open-meteo.com), and only the place of the city you chose is sent. The hours of your games are read from Steam's own file on your laptop, and stay there. The live cards read public pages of [NASA](https://www.nasa.gov/image-of-the-day/), [JPL](https://ssd-api.jpl.nasa.gov/doc/cad.html), [GitHub Trending](https://github.com/trending?since=weekly) and [The Hindu](https://www.thehindu.com/rssfeeds/), without a login. A card that is switched off asks for nothing. A download goes to YouTube or Instagram, only when you click it, without your login. "Search the web" opens your own browser. The voice assistant turns your voice into text on your laptop, and never saves or sends the sound. Simple commands stay on the laptop too. Only a sentence it does not understand goes as text to GLM at [Adaption Labs](https://adaptionlabs.ai), and only when you put in your own key. Windows keeps that key locked for your account.
 - **Safe to stop.** A second small process waits. If the desktop crashes, it puts the taskbar, the keys and the pointers back.
 
 ## Good to know
@@ -47,6 +51,7 @@ Turn it off, and the Windows taskbar comes back:
 - English and Urdu work everywhere, also right to left.
 - Converting Office files to PDF needs Microsoft Office.
 - Downloads need [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg: `winget install yt-dlp.yt-dlp`. Only download what you may save.
+- To hear you, the voice assistant uses the speech engine and the model of the free program [Handy](https://handy.computer). Without them you can still type.
 - The program is not signed, so Windows may warn you.
 - The password box, the question for admin rights and Windows' own Settings app stay as Windows made them.
 
