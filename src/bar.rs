@@ -2,7 +2,7 @@
 use crate::{
     bits::{Area, BIN, Menu, Note, Shelf, Text},
     clips::{self, Clip, Clips, Thing},
-    fetch::Link,
+    get::What,
     find,
     gfx::*,
     keys,
@@ -22,7 +22,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Direct2D::ID2D1Bitmap,
-        System::{Com::IDataObject, Ole::*, SystemServices::*},
+        System::{Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL}, Memory::*, Ole::*, SystemServices::*},
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -128,7 +128,11 @@ pub struct Bar {
     just: Option<u64>,
     pub out_at: Option<Instant>,
     /// A link you want downloaded, for desk.rs.
-    pub load: Option<Link>,
+    pub load: Option<What>,
+    /// The link field of the Downloads tab, the line under it, and whether you copied what stands there.
+    pub link: Text,
+    pub link_line: &'static str,
+    copied: bool,
     /// Opened by a touch of the edge: it leaves with the mouse.
     touch: bool,
     /// Where things were drawn last.
@@ -136,10 +140,10 @@ pub struct Bar {
     small: HashMap<u64, Option<ID2D1Bitmap>>,
     asked: RefCell<HashSet<u64>>,
 }
-/// A video or a post that can be downloaded.
-fn link(c: &Clip) -> Option<Link> {
+/// A link that can be downloaded.
+fn link(c: &Clip) -> Option<What> {
     match &c.thing {
-        Thing::Text(t) => Link::find(t),
+        Thing::Text(t) => What::find(t),
         _ => None,
     }
 }
@@ -158,6 +162,9 @@ impl Bar {
             push: None,
             due: Text::empty(200),
             bad: "",
+            link: Text::empty(4000),
+            link_line: "",
+            copied: false,
             hang: false,
             grab: None,
             was: true,
@@ -216,9 +223,31 @@ impl Bar {
         self.page = to;
         self.turned = Instant::now();
         self.sel = Some(to.act());
+        if to == Tab::Loads && self.link.s.is_empty() {
+            self.offer(clips)
+        }
         // A smaller tool may shrink away from under the mouse.
         self.was = false;
         self.out_at = None
+    }
+    /// A link you copied in the last minutes stands in the field, ready for Enter.
+    fn offer(&mut self, clips: &Clips) {
+        let newest = clips.shown(0, "").into_iter().max_by_key(|c| c.when);
+        let Some(c) = newest.filter(|c| clips::now().saturating_sub(c.when) < 600_000) else { return };
+        if let (Thing::Text(t), Some(_)) = (&c.thing, link(c)) {
+            self.put_link(t.trim());
+            self.link_line = "You copied this link. Press Enter to download it.";
+            self.copied = true;
+        }
+    }
+    /// Into the field, with the keyboard on it.
+    pub fn put_link(&mut self, t: &str) {
+        // With the caret behind it, nothing marked.
+        self.link = Text::empty(4000);
+        self.link.put(t);
+        self.link_line = "";
+        self.copied = false;
+        self.sel = Some(notch::LINK)
     }
     /// Files hang over it, or not any more. Then it stays a moment, so you see them.
     pub fn hangs(&mut self, on: bool) {
@@ -243,11 +272,12 @@ impl Bar {
             || self.drag.as_ref().is_some_and(|d| d.live)
             || self.page == Tab::Clips && !self.find.s.is_empty()
             || self.page == Tab::Time && !self.due.s.is_empty()
+            || self.page == Tab::Loads && !self.copied && !self.link.s.is_empty()
             || self.hang
     }
     /// It needs the keyboard.
     pub fn types(&self) -> bool {
-        self.stays() && self.drag.is_none() && !self.hang || matches!(self.sel, Some(Act::Search | notch::FIELD))
+        self.stays() && self.drag.is_none() && !self.hang || matches!(self.sel, Some(Act::Search | notch::FIELD | notch::LINK))
     }
     /// The mouse is on it, or left it.
     pub fn mouse(&mut self, on: bool) {
@@ -275,6 +305,7 @@ impl Bar {
             (_, Some(n)) => Some(n.1.blink()),
             _ if self.sel == Some(Act::Search) => Some(self.find.blink()),
             _ if self.sel == Some(notch::FIELD) => Some(self.due.blink()),
+            _ if self.sel == Some(notch::LINK) => Some(self.link.blink()),
             _ => None,
         };
         [blink, self.note.as_ref().map(|n| n.until), self.out_at]
@@ -559,6 +590,10 @@ impl Bar {
                 self.sel = act.clone();
                 self.due.press(g, notch::field(i.r), 13.5, 400, x)
             }
+            (Some(notch::LINK), Some(i)) => {
+                self.sel = act.clone();
+                self.link.press(g, notch::link_field(i.r), 13.5, 400, x)
+            }
             (Some(a), _) if let Some(notch::Press::File(i)) = notch::meaning(a) => self.grab = Some((i, x, y)),
             (Some(Act::Naming), Some(i)) => {
                 if let Some((_, t)) = &mut self.naming {
@@ -684,6 +719,11 @@ impl Bar {
             self.bad = "";
             return true;
         }
+        if self.page == Tab::Loads && !self.link.s.is_empty() {
+            self.link = Text::empty(4000);
+            self.link_line = "";
+            return true;
+        }
         self.chosen.take().is_some()
     }
     pub fn char(&mut self, c: char) {
@@ -694,6 +734,12 @@ impl Bar {
                 self.sel = Some(notch::FIELD);
                 self.bad = "";
                 self.due.put(&t)
+            }
+        } else if self.page == Tab::Loads && self.just.is_none() {
+            if self.sel == Some(notch::LINK) || c != ' ' {
+                self.sel = Some(notch::LINK);
+                (self.link_line, self.copied) = ("", false);
+                self.link.put(&t)
             }
         } else if self.menu.is_some() || self.just.is_some() || self.page != Tab::Clips {
         } else if let Some((_, a)) = &mut self.edit {
@@ -745,6 +791,14 @@ impl Bar {
             } else if k != VK_SPACE {
                 self.bad = "";
                 self.due.key(k, extra);
+            }
+            return;
+        }
+        if self.page == Tab::Loads && sel == Some(notch::LINK) && !matches!(k, VK_TAB | VK_UP | VK_DOWN) {
+            if k == VK_RETURN {
+                self.ask = Some(notch::LINK_GO)
+            } else if k != VK_SPACE && self.link.key(k, extra) {
+                (self.link_line, self.copied) = ("", false);
             }
             return;
         }
@@ -882,8 +936,12 @@ impl Bar {
                     self.head(p, clips, r, x);
                     self.row(p, clips, shelf, r, keys)
                 } else {
-                    let on = self.sel == Some(notch::FIELD);
-                    notch::page(p, self.page, sees, (&self.due, on, self.bad), self.hang, r);
+                    let typed = if self.page == Tab::Loads {
+                        (&self.link, self.sel == Some(notch::LINK), self.link_line)
+                    } else {
+                        (&self.due, self.sel == Some(notch::FIELD), self.bad)
+                    };
+                    notch::page(p, self.page, sees, typed, self.hang, r);
                     self.spots.extend(p.items.iter().map(|i| (i.act.clone(), i.r)))
                 }
             })
@@ -1344,11 +1402,14 @@ pub fn open_door(h: HWND) {
 impl IDropTarget_Impl for Door_Impl {
     fn DragEnter(&self, o: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         // What you just took off the shelf does not go back on it.
-        let ok = !keys::CARRY.load(SeqCst) && !tasks::dropped(o).is_empty();
+        let link = dropped_link(o.as_ref());
+        let files = !tasks::dropped(o).is_empty();
+        let linked = !files && link.is_some();
+        let ok = !keys::CARRY.load(SeqCst) && (files || linked);
         MAY.set(ok);
         tasks::soft(e, ok);
         if ok {
-            push(Ev::Near(true))
+            push(if linked { Ev::NearLink } else { Ev::Near(true) })
         }
         Ok(())
     }
@@ -1361,13 +1422,38 @@ impl IDropTarget_Impl for Door_Impl {
         Ok(())
     }
     fn Drop(&self, o: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
-        let f = if MAY.get() { tasks::dropped(o) } else { vec![] };
+        let link = dropped_link(o.as_ref());
+        let mut f = if MAY.get() { tasks::dropped(o) } else { vec![] };
+        if f.is_empty() && MAY.get() {
+            f.extend(link)
+        }
         tasks::soft(e, !f.is_empty());
         push(if f.is_empty() { Ev::Near(false) } else { Ev::Laid(f) });
         Ok(())
     }
 }
 thread_local! { static MAY: Cell<bool> = const { Cell::new(false) }; }
+/// A link dragged out of a browser: it comes as text.
+fn dropped_link(o: Option<&IDataObject>) -> Option<String> {
+    let f = FORMATETC {
+        cfFormat: CF_UNICODETEXT.0,
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+        ..Default::default()
+    };
+    let t = unsafe {
+        let mut m = o?.GetData(&f).ok()?;
+        let h = m.u.hGlobal;
+        let (p, n) = (GlobalLock(h) as *const u16, GlobalSize(h) / 2);
+        // Longer than any link is not one.
+        let t = (!p.is_null() && n < 4000).then(|| crate::apps::wide(std::slice::from_raw_parts(p, n)));
+        let _ = GlobalUnlock(h);
+        ReleaseStgMedium(&mut m);
+        t?
+    };
+    What::find(&t).map(|_| t.trim().to_string())
+}
 
 /// Carries the thing until you let go. True: you came back to the bar.
 pub fn carry(data: &IDataObject, ghost: HWND, hold: (i32, i32), door: RECT) -> bool {

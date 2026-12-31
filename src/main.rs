@@ -20,6 +20,7 @@ mod find;
 mod flip;
 mod folders;
 mod games;
+mod get;
 mod gfx;
 mod hear;
 mod jump;
@@ -38,6 +39,7 @@ mod pics;
 mod pins;
 mod playing;
 mod pointer;
+mod prism;
 mod prompt;
 mod quick;
 mod recent;
@@ -96,12 +98,11 @@ fn main() {
             let all = args.get(2).is_some_and(|a| a == "all");
             std::process::exit(names::walk(all).is_err() as i32)
         }
-        // The window to choose files, for the task manager and the converter.
+        // The window to choose files or a folder, for the task manager, the converter and a download.
         (Some("pick"), Some(desktop)) => {
             safety::end_with(desktop);
             let owner = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(0);
-            let many = args.get(3).is_some_and(|a| a == "many");
-            print!("{}", watch::choose(owner, many).unwrap_or_default())
+            print!("{}", watch::choose(owner, args.get(3).map_or("", |a| a)).unwrap_or_default())
         }
         // The helper that hears whether you talk, while the teleprompter follows you.
         (Some("voice"), Some(desktop)) => {

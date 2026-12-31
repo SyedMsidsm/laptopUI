@@ -403,7 +403,7 @@ fn end_others() {
     }
 }
 /// The laptop does not go to sleep while it downloads, but it may while you choose.
-fn awake(on: bool) {
+pub(crate) fn awake(on: bool) {
     let how = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
     unsafe { SetThreadExecutionState(how) };
 }
@@ -427,6 +427,10 @@ fn wipe(d: &Path) {
     }
 }
 pub fn helper(url: &str) {
+    // Any other file needs none of this.
+    if url == "file" {
+        return crate::get::helper();
+    }
     let Some(link) = Link::find(url) else { return };
     unsafe {
         if let Ok(h) = CreateJobObjectW(None, None) {

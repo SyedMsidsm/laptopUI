@@ -1405,6 +1405,29 @@ mod tests {
         }
         assert!(matches!(crate::ui::next(), Some(crate::ui::Ev::Laid(v)) if v == all))
     }
+    /// What a browser gives when you drag a link out of it: only the text.
+    #[test]
+    fn a_link_through_the_door() {
+        use crate::ui::{Ev, next};
+        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+        let text = |t: &str| {
+            let c = Clip { id: 1, when: 0, pin: false, group: 0, from: String::new(), mark: 0, len: 0, thing: Thing::Text(t.into()) };
+            carried(&c, t.as_bytes().to_vec()).unwrap()
+        };
+        let d = crate::bar::door();
+        let mut e = DROPEFFECT_COPY;
+        unsafe {
+            let o = text("https://a.com/x.zip");
+            d.DragEnter(&o, Default::default(), POINTL::default(), &mut e).unwrap();
+            assert!(matches!(next(), Some(Ev::NearLink)));
+            d.Drop(&o, Default::default(), POINTL::default(), &mut e).unwrap();
+            assert!(matches!(next(), Some(Ev::Laid(v)) if v == ["https://a.com/x.zip"]));
+            // Words are not a link, and nothing happens.
+            e = DROPEFFECT_COPY;
+            d.DragEnter(&text("some words"), Default::default(), POINTL::default(), &mut e).unwrap();
+            assert!(next().is_none() && e == windows::Win32::System::Ole::DROPEFFECT_NONE);
+        }
+    }
     #[test]
     fn a_secret_does_not_stay() {
         let (mut c, d) = store("secret");

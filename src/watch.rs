@@ -1128,10 +1128,16 @@ fn holders(f: &str) -> Vec<u32> {
 /// The window to choose a file runs in a program of its own: it loads a lot, and that goes away with it.
 /// `many`: for the converter, one file in each line.
 pub fn pick(owner: isize, many: bool) -> Option<String> {
+    ask_for(owner, if many { "many" } else { "" })
+}
+pub fn pick_folder(owner: isize) -> Option<String> {
+    ask_for(owner, "folder")
+}
+fn ask_for(owner: isize, how: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     let o = std::process::Command::new(std::env::current_exe().ok()?)
         .args(["pick", &std::process::id().to_string(), &owner.to_string()])
-        .args(many.then_some("many"))
+        .arg(how)
         .stderr(std::process::Stdio::null())
         .creation_flags(0x0800_0000)
         .output()
@@ -1139,7 +1145,9 @@ pub fn pick(owner: isize, many: bool) -> Option<String> {
     String::from_utf8(o.stdout).ok().filter(|f| !f.is_empty())
 }
 /// That program.
-pub fn choose(owner: isize, many: bool) -> Option<String> {
+/// `how`: "many" for the converter, "folder", or nothing: one file.
+pub fn choose(owner: isize, how: &str) -> Option<String> {
+    let (many, folder) = (how == "many", how == "folder");
     use windows::Win32::{
         System::Com::*,
         UI::Shell::{Common::COMDLG_FILTERSPEC, *},
@@ -1159,6 +1167,10 @@ pub fn choose(owner: isize, many: bool) -> Option<String> {
             }]);
         } else {
             let _ = d.SetTitle(w!("Choose a file to see what is using it"));
+        }
+        if folder {
+            how = FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS | FOS_DONTADDTORECENT;
+            let _ = d.SetTitle(w!("Choose where to save it"));
         }
         let _ = d.SetOptions(how);
         d.Show(Some(HWND(owner as *mut _))).ok()?;

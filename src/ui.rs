@@ -200,6 +200,8 @@ pub enum Ev {
     Dropped(String),
     /// Files hang over the notch, or not any more. And they are let go there.
     Near(bool),
+    /// A link hangs over the notch.
+    NearLink,
     Laid(Vec<String>),
     /// Another program shows the picture of something you drag.
     Drag,

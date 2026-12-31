@@ -709,6 +709,8 @@ impl Desk {
             };
             d.tuned();
             d.scenes();
+            d.load_again();
+            d.drawer.watch(d.strip.hwnd.0 as isize, ui::NEWS);
             bar::open_door(d.brow);
             d.meet_bar()?;
             d.load.look();
@@ -2031,6 +2033,9 @@ impl Desk {
                 self.film_news()?;
                 self.load_news()?;
                 self.panel_dirty |= self.drawer.hear();
+                if self.drawer.grows() {
+                    self.notch_tick()
+                }
                 if self.more_stale() {
                     self.refresh()
                 }
@@ -2048,7 +2053,7 @@ impl Desk {
             }
             // Only the ring hears these.
             Ev::Held(_) | Ev::Over(..) | Ev::Gone | Ev::Let(..) => {}
-            Ev::Hot(_) | Ev::Calls(_) | Ev::Middle(..) | Ev::Near(_) | Ev::Laid(_) => {}
+            Ev::Hot(_) | Ev::Calls(_) | Ev::Middle(..) | Ev::Near(_) | Ev::NearLink | Ev::Laid(_) => {}
             Ev::Changed => {
                 if self.refresh_at.is_none() {
                     self.refresh_at = ms(60)
@@ -3309,8 +3314,8 @@ impl Desk {
                 self.note(format!("{n} copied."))
             }
             Do::Load(url) => {
-                if let Some(l) = crate::fetch::Link::find(&url) {
-                    self.load(l)?
+                if let Some(w) = crate::get::What::find(&url) {
+                    self.load(w)?
                 }
             }
             Do::Web(words) => {
@@ -4785,6 +4790,8 @@ impl Desk {
             runs,
             what: if let What::Clips(b) = &p.what { b.what } else { 0 },
             drawer: &self.drawer,
+            fast: own.as_ref().map_or(0, |o| o.fast) + self.drawer.fast,
+            line: if let What::Clips(b) = &p.what { !b.link_line.is_empty() } else { false },
             own,
             voices: &self.sys.voices,
             vol: self.vol,

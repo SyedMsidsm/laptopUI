@@ -44,6 +44,12 @@ const STOP_LOAD: Act = Act::Do(TOOLS, 12);
 /// Where you type a reminder, and the button beside it.
 pub const FIELD: Act = Act::Do(TOOLS, 13);
 pub const ADD: Act = Act::Do(TOOLS, 14);
+const PAUSE_LOAD: Act = Act::Do(TOOLS, 15);
+/// Where a link goes, and the button beside it.
+pub const LINK: Act = Act::Do(TOOLS, 16);
+pub const LINK_GO: Act = Act::Do(TOOLS, 17);
+const ARROW: &str = "M10 3.6v9M6.4 9.2L10 12.8l3.6-3.6M4 16.4h12";
+const LINKED: &str = "M8.3 11.7l3.4-3.4M9.2 5.9l1.3-1.3a3.4 3.4 0 0 1 4.9 4.9l-1.3 1.3M10.8 14.1l-1.3 1.3a3.4 3.4 0 0 1-4.9-4.9l1.3-1.3";
 /// The tabs count from here.
 const FIRST: usize = 20;
 
@@ -68,7 +74,7 @@ impl Tab {
                 "M7.5 4.5H6A1.3 1.3 0 0 0 4.7 5.8v9.7A1.3 1.3 0 0 0 6 16.8h8a1.3 1.3 0 0 0 1.3-1.3V5.8A1.3 1.3 0 0 0 14 4.5h-1.5M7.5 3.2h5v2.8h-5z",
             ),
             Tab::Files => ("Files", SHELF),
-            Tab::Loads => ("Downloads", "M10 3.6v9M6.4 9.2L10 12.8l3.6-3.6M4 16.4h12"),
+            Tab::Loads => ("Downloads", ARROW),
             Tab::Loud => ("Volume", horn(100)),
             Tab::Time => (
                 "Timer",
@@ -106,6 +112,9 @@ pub enum Press {
     Clear,
     Place,
     Stop,
+    Pause,
+    Link,
+    LinkGo,
     /// 0: the laptop, then each app.
     Hush(usize),
     /// The reminders.
@@ -127,6 +136,9 @@ pub fn meaning(a: &Act) -> Option<Press> {
         STOP_LOAD => Press::Stop,
         FIELD => Press::Field,
         ADD => Press::Add,
+        PAUSE_LOAD => Press::Pause,
+        LINK => Press::Link,
+        LINK_GO => Press::LinkGo,
         Act::Do(TOOLS, n) => Press::Tab(*TABS.get(n.checked_sub(FIRST)?)?),
         Act::Do(FILE, n) => Press::File(n),
         Act::Do(OFF, n) => Press::Off(n),
@@ -198,16 +210,44 @@ pub struct Runs {
     pub film: Option<(u64, record::Is)>,
     pub sound: bool,
     pub mic: bool,
+    pub load: Option<Dl>,
+}
+/// A download in the pill.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dl {
+    /// Bytes in a second, and in thousandths how far, when somebody knows.
+    Fast(u64, Option<u16>),
+    Waiting(Option<u16>),
+    /// yt-dlp puts the parts together.
+    Saving,
+    /// For a few seconds after the end.
+    Done,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sign {
+    None,
+    Film,
+    Arrow,
+    Tick,
+}
+fn speed(b: u64) -> String {
+    if b == 0 { "0 KB/s".into() } else { format!("{}/s", weigh(b)) }
 }
 impl Runs {
     pub fn any(&self) -> bool {
-        self.focus.is_some() || self.film.is_some()
+        self.focus.is_some() || self.film.is_some() || self.load.is_some()
     }
-    /// The words beside the logo: first the film with its dot, then the focus time.
-    fn words(&self) -> Vec<(String, bool)> {
-        let film = self.film.map(|f| (film_words(f), true));
-        let focus = self.focus.map(|f| (record::span(f.0), false));
-        film.into_iter().chain(focus).collect()
+    /// The words beside the logo: the download, the film with its dot, then the focus time.
+    fn words(&self) -> Vec<(String, Sign)> {
+        let load = self.load.map(|d| match d {
+            Dl::Fast(b, _) => (speed(b), Sign::Arrow),
+            Dl::Waiting(_) => ("Waiting".into(), Sign::Arrow),
+            Dl::Saving => ("Saving".into(), Sign::Arrow),
+            Dl::Done => ("Downloaded".into(), Sign::Tick),
+        });
+        let film = self.film.map(|f| (film_words(f), Sign::Film));
+        let focus = self.focus.map(|f| (record::span(f.0), Sign::None));
+        load.into_iter().chain(film).chain(focus).collect()
     }
 }
 fn film_words((s, is): (u64, record::Is)) -> String {
@@ -233,8 +273,22 @@ fn logo(g: &Gfx, x: f32, y: f32, size: f32) {
     })
 }
 const SMALL: f32 = 17.0;
+impl Sign {
+    fn room(self) -> f32 {
+        match self {
+            Sign::None => 0.0,
+            Sign::Film => 18.0,
+            Sign::Arrow | Sign::Tick => 17.0,
+        }
+    }
+}
+/// A speed changes each second, and the pill must not: it has room for the longest one.
+fn slot(g: &Gfx, t: &str, sign: Sign) -> f32 {
+    let w = wide(g, t, 13.0);
+    if sign == Sign::Arrow && t.ends_with("/s") { w.max(wide(g, "000.0 MB/s", 13.0)) } else { w }
+}
 fn long(g: &Gfx, r: &Runs) -> f32 {
-    let one = |(t, dot): &(String, bool)| 10.0 + wide(g, t, 13.0) + if *dot { 18.0 } else { 0.0 };
+    let one = |(t, sign): &(String, Sign)| 10.0 + slot(g, t, *sign) + sign.room();
     SMALL + r.words().iter().map(one).sum::<f32>()
 }
 pub fn pill_size(g: &Gfx, r: &Runs) -> (f32, f32) {
@@ -244,15 +298,24 @@ pub fn pill(g: &Gfx, runs: &Runs, r: Rect) {
     let (mut x, y) = (r.mid().0 - long(g, runs) / 2.0, r.y + PILL / 2.0 - 0.5);
     logo(g, x + SMALL / 2.0, y, SMALL);
     x += SMALL;
-    for (t, dot) in runs.words() {
+    for (t, sign) in runs.words() {
         x += 10.0;
-        if let (true, Some(f)) = (dot, runs.film) {
-            live(g, x + 4.0, y, f.1);
-            x += 18.0
+        match (sign, runs.film) {
+            (Sign::Film, Some(f)) => live(g, x + 4.0, y, f.1),
+            (Sign::Arrow, _) => g.icon(ARROW, x + 6.0, y, 14.0, 1.9, (GREEN, 1.0), false),
+            (Sign::Tick, _) => g.icon(TICK, x + 6.0, y, 15.0, 2.0, (GREEN, 1.0), false),
+            _ => {}
         }
-        let w = wide(g, &t, 13.0);
+        x += sign.room();
+        let w = slot(g, &t, sign);
         g.text(&t, Rect::new(x, y - 10.0, w + 4.0, 20.0), 13.0, 400, Align::Left, (INK, 1.0));
         x += w
+    }
+    // How far it is, when somebody knows.
+    if let Some(Dl::Fast(_, Some(k)) | Dl::Waiting(Some(k))) = runs.load {
+        let b = Rect::new(r.x + 15.0, r.y + PILL - 4.5, r.w - 30.0, 2.0);
+        g.pill(b, 1.0, (WHITE, 0.18));
+        g.pill(Rect::new(b.x, b.y, (b.w * k as f32 / 1000.0).max(2.0), b.h), 1.0, (GREEN, 1.0))
     }
 }
 
@@ -263,8 +326,12 @@ pub struct Sees<'a> {
     pub runs: Runs,
     pub what: usize,
     pub drawer: &'a Drawer,
-    /// Quanta's own download: its name, how far it is in words, and in parts of 1.
-    pub own: Option<(String, String, f32)>,
+    /// Quanta's own download.
+    pub own: Option<crate::load::Own>,
+    /// All downloads together, bytes in a second.
+    pub fast: u64,
+    /// A line under the link field.
+    pub line: bool,
     pub voices: &'a [Voice],
     /// How loud the laptop is. 0: it is muted.
     pub vol: Option<u8>,
@@ -286,7 +353,7 @@ pub fn room(tab: Tab, s: &Sees, clips: (f32, f32)) -> (f32, f32) {
     match tab {
         Tab::Clips => clips,
         Tab::Files => (560.0, HEAD + s.drawer.files.len().div_ceil(5).max(1) as f32 * TILE.1 + 52.0),
-        Tab::Loads => (560.0, HEAD + s.loads().max(1) as f32 * 58.0 + 58.0),
+        Tab::Loads => (560.0, HEAD + 48.0 + if s.line { 28.0 } else { 0.0 } + s.loads().max(1) as f32 * 58.0 + 54.0),
         Tab::Loud => (560.0, HEAD + (1 + s.voices.len().min(APPS)) as f32 * 44.0 + 12.0),
         Tab::Time => (560.0, HEAD + 116.0 + s.dues.len().clamp(1, DUES) as f32 * 36.0),
         Tab::Film if runs.film.is_some() => (560.0, 108.0),
@@ -323,7 +390,7 @@ pub fn head(p: &mut Page, tab: Tab, r: Rect) -> f32 {
     }
     x
 }
-/// Everything but the clipboard, under the tabs. `text`: the reminder you type. `hang`: you hold files over it. `bad`: why there is no reminder.
+/// Everything but the clipboard, under the tabs. `text`: the reminder or the link you type. `hang`: you hold files over it. `bad`: why there is no reminder, or the line under the link.
 pub fn page(p: &mut Page, tab: Tab, s: &Sees, (text, here, bad): (&Text, bool, &str), hang: bool, r: Rect) {
     let (g, runs, what) = (p.g, &s.runs, s.what);
     // At the right: what else runs.
@@ -334,17 +401,25 @@ pub fn page(p: &mut Page, tab: Tab, s: &Sees, (text, here, bad): (&Text, bool, &
         _ => None,
     } {
         let w = wide(g, &t, 13.0);
-        let x = r.x + r.w - 24.0 - w;
+        let fast = if tab == Tab::Loads && s.fast > 0 { 110.0 } else { 0.0 };
+        let x = r.x + r.w - 24.0 - w - fast;
         g.text(&t, Rect::new(x, r.y, w + 4.0, HEAD), 13.0, 400, Align::Left, (SOFT, 1.0));
         if let Some(is) = dot {
             live(g, x - 14.0, r.y + HEAD / 2.0, is)
         }
     }
+    if tab == Tab::Loads && s.fast > 0 {
+        let t = speed(s.fast);
+        let w = wide(g, &t, 13.0);
+        let x = r.x + r.w - 24.0 - w;
+        g.icon(ARROW, x - 11.0, r.y + HEAD / 2.0, 14.0, 1.9, (GREEN, 1.0), false);
+        g.text(&t, Rect::new(x, r.y, w + 4.0, HEAD), 13.0, 400, Align::Left, (INK, 1.0))
+    }
     let top = Rect::new(r.x + 24.0, r.y + HEAD + 2.0, r.w - 48.0, 34.0);
     match tab {
         Tab::Clips => {}
         Tab::Files => shelf(p, s, hang, r),
-        Tab::Loads => loads(p, s, r),
+        Tab::Loads => loads(p, s, (text, here, bad), hang, r),
         Tab::Loud => loud(p, s, r),
         Tab::Time => {
             let on = runs.focus.map(|f| f.1);
@@ -425,12 +500,41 @@ fn shelf(p: &mut Page, s: &Sees, hang: bool, r: Rect) {
         p.button(EMPTY, Rect::new(r.x + r.w - 98.0, b.y, 80.0, 34.0), "Clear", false)
     }
 }
-fn loads(p: &mut Page, s: &Sees, r: Rect) {
+pub fn link_field(b: Rect) -> Rect {
+    Rect::new(b.x + 40.0, b.y, b.w - 52.0, b.h)
+}
+fn loads(p: &mut Page, s: &Sees, (text, on, line): (&Text, bool, &str), hang: bool, r: Rect) {
     let g = p.g;
-    let (x, w, mut y) = (r.x + 24.0, r.w - 48.0, r.y + HEAD);
-    let mut row = |p: &mut Page, name: &str, note: &str, part: Option<f32>, end: Option<(Act, &str)>| {
+    let (x, w) = (r.x + 24.0, r.w - 48.0);
+    // The link field.
+    let b = Rect::new(r.x + 18.0, r.y + HEAD + 2.0, r.w - 138.0, 38.0);
+    p.item(LINK, b, "Link to download", Kind::Text);
+    g.pill(b, 11.0, (0x1B1F20, 1.0));
+    g.frame(b, 11.0, 1.0, (WHITE, if hang { 0.75 } else if on { 0.4 } else { 0.16 }));
+    g.icon(LINKED, b.x + 20.0, b.y + 19.0, 16.0, 1.4, (DIM, 1.0), false);
+    let t = link_field(b);
+    if hang {
+        g.text("Let go to put the link here", t, 13.5, 400, Align::Left, (SOFT, 1.0))
+    } else {
+        if text.s.is_empty() {
+            g.text("Paste a link or drop it here", t, 13.5, 400, Align::Left, (REST_INK, 1.0))
+        }
+        text.paint(g, t, 13.5, 400, on, GREEN)
+    }
+    p.button(LINK_GO, Rect::new(b.x + b.w + 8.0, b.y, 94.0, 38.0), "Download", !text.s.is_empty());
+    let mut y = r.y + HEAD + 48.0;
+    if s.line {
+        g.text(line, Rect::new(x, y, w, 20.0), 12.5, 400, Align::Left, (DIM, 1.0));
+        y += 28.0
+    }
+    let off = s.own.as_ref().map_or("", |o| o.off);
+    let mut row = |p: &mut Page, name: &str, note: &str, part: Option<f32>, end: Option<(Act, &str)>, pause: Option<bool>| {
         g.icon(crate::load::ICON, x + 10.0, y + 28.0, 19.0, 1.5, (DIM, 1.0), false);
         let t = w - 40.0 - if end.is_some() { 80.0 } else { 0.0 };
+        if let Some(on) = pause {
+            let (d, say) = if on { ("M7 5l8 5-8 5z", "Go on with this download") } else { ("M7.5 5v10M12.5 5v10", "Pause this download") };
+            small(p, PAUSE_LOAD, Rect::new(x + w - 66.0, y + 12.0, 32.0, 32.0), say, d)
+        }
         g.text(name, Rect::new(x + 34.0, y + 6.0, t, 22.0), 13.5, 500, Align::Left, (INK, 1.0));
         g.text(note, Rect::new(x + 34.0, y + 26.0, t, 20.0), 12.5, 400, Align::Left, (DIM, 1.0));
         if let Some(k) = part {
@@ -439,19 +543,19 @@ fn loads(p: &mut Page, s: &Sees, r: Rect) {
             g.pill(Rect::new(b.x, b.y, (b.w * k).max(3.0), 3.0), 1.5, (GREEN, 1.0))
         }
         match end {
-            Some((a, "")) => small(p, a, Rect::new(x + w - 32.0, y + 12.0, 32.0, 32.0), "Stop this download", CROSS),
+            Some((a, "")) => small(p, a, Rect::new(x + w - 32.0, y + 12.0, 32.0, 32.0), off, CROSS),
             Some((a, t)) => p.button(a, Rect::new(x + w - 64.0, y + 11.0, 64.0, 34.0), t, false),
             None => {}
         }
         y += 58.0
     };
-    if let Some((name, note, part)) = &s.own {
-        row(p, name, note, Some(*part), Some((STOP_LOAD, "")))
+    if let Some(o) = &s.own {
+        row(p, &o.name, &o.note, o.part, Some((STOP_LOAD, "")), o.pause)
     }
     let now = crate::clips::now();
     for (i, l) in s.drawer.loads.iter().take(s.loads() - s.own.is_some() as usize).enumerate() {
         if l.part {
-            row(p, &l.name, &format!("{} so far", weigh(l.size)), None, None)
+            row(p, &l.name, &format!("{} so far, from your browser", weigh(l.size)), None, None, None)
         } else {
             let size = if l.size > 0 { format!(", {}", weigh(l.size)) } else { String::new() };
             let when = remind::say(l.when, now);
@@ -459,7 +563,7 @@ fn loads(p: &mut Page, s: &Sees, r: Rect) {
                 Some(t) => format!("Done yesterday at{t}{size}"),
                 None => format!("Done at {when}{size}"),
             };
-            row(p, &l.name, &note, None, Some((Act::Do(LOAD, i), "Open")))
+            row(p, &l.name, &note, None, Some((Act::Do(LOAD, i), "Open")), None)
         }
     }
     if s.loads() == 0 {
@@ -620,9 +724,14 @@ mod tests {
     #[test]
     fn words_of_the_pill() {
         let mut r = Runs { focus: Some((1475, 25)), ..Default::default() };
-        assert_eq!(r.words(), [("24:35".into(), false)]);
+        assert_eq!(r.words(), [("24:35".into(), Sign::None)]);
         r.film = Some((7, record::Is::Rolling));
-        assert_eq!(r.words(), [("0:07".into(), true), ("24:35".into(), false)]);
+        assert_eq!(r.words(), [("0:07".into(), Sign::Film), ("24:35".into(), Sign::None)]);
+        r.load = Some(Dl::Fast(25_794_560, Some(420)));
+        assert_eq!(r.words()[0], ("24.6 MB/s".into(), Sign::Arrow));
+        r.load = Some(Dl::Done);
+        assert_eq!(r.words()[0], ("Downloaded".into(), Sign::Tick));
+        r.load = None;
         assert!(r.any() && !Runs::default().any());
         assert_eq!(film_words((7, record::Is::Ending)), "Saving")
     }

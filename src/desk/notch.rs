@@ -4,7 +4,9 @@ use crate::{
     files,
     hear::{self, Ears, Heard},
     keys::{HUSH, SHOT, TALK},
-    notch::{self as look, Glide, Press, Runs},
+    notch::{self as look, Dl, Glide, Press, Runs},
+    get::What as Download,
+    load::Load,
     shot, snap, spaces,
     assist::{self, Frame, Is, Job, Thing, Assist},
 };
@@ -54,6 +56,10 @@ pub struct Notch {
     sure: Option<Sure>,
     /// This has to wait: until then, and until you let go of the Windows key.
     later: Option<(Job, Instant)>,
+    /// "Downloaded" stands in the pill until then.
+    landed: Option<Instant>,
+    /// When the pill got its last speed.
+    sped: Instant,
 }
 impl Notch {
     pub fn new(g: &Rc<Gfx>, screen: &RECT, k: f32) -> Result<Notch> {
@@ -92,6 +98,8 @@ impl Notch {
             back: 0,
             sure: None,
             later: None,
+            landed: None,
+            sped: Instant::now(),
         })
     }
     fn id(&self) -> isize {
@@ -211,17 +219,40 @@ impl Desk {
     pub fn look_runs(&mut self) {
         let focus = self.mail.look().focus;
         self.notch.ends = focus.map(|f| f.0);
+        let own = self.more.load.borrow().as_ref().and_then(Load::row);
+        let browser = self.drawer.fast;
+        let mut load = match own.and_then(|o| o.pill) {
+            Some(Dl::Fast(fast, part)) => Some(Dl::Fast(fast + browser, part)),
+            _ if browser > 0 => Some(Dl::Fast(browser, None)),
+            d => d,
+        };
+        if load.is_none() && self.notch.landed.is_some_and(|t| t > Instant::now()) {
+            load = Some(Dl::Done)
+        }
+        // A new speed is drawn once a second at most.
+        let was = self.notch.runs.load;
+        let same = was.map(|d| std::mem::discriminant(&d)) == load.map(|d| std::mem::discriminant(&d));
+        if same && self.notch.sped.elapsed() < Duration::from_millis(900) {
+            load = was
+        } else if load != was {
+            self.notch.sped = Instant::now()
+        }
         let runs = Runs {
             focus: focus.and_then(|f| Some((look::left(f.0)?, f.1.as_secs() / 60))),
             film: self.more.film.as_ref().map(|f| f.now()),
             sound: self.set.sound,
             mic: self.set.mic,
+            load,
         };
         if runs != self.notch.runs {
             self.notch.runs = runs;
             self.notch.dirty = true;
             self.panel_dirty |= self.has_bar()
         }
+    }
+    /// A download is done: the pill says so for a moment.
+    pub fn notch_tick(&mut self) {
+        self.notch.landed = Some(Instant::now() + Duration::from_secs(4))
     }
     /// The pill is there, apart from what stands in its place.
     fn has_pill(&self) -> bool {
@@ -242,7 +273,8 @@ impl Desk {
         let later = n.later.as_ref().map(|l| l.1.max(Instant::now() + Duration::from_millis(20)));
         let until = n.assist.as_ref().and_then(|u| u.until);
         let runs = runs.filter(|_| n.there || self.has_bar());
-        [n.wake.filter(|_| n.there), later, until, runs].into_iter().flatten().min()
+        let landed = n.landed.filter(|t| *t > Instant::now());
+        [n.wake.filter(|_| n.there), later, until, runs, landed].into_iter().flatten().min()
     }
     pub fn draw_notch(&mut self) -> Result<()> {
         let (bar, pill, still, full) = (self.has_bar(), self.pill_size(), self.still, self.full);
@@ -362,7 +394,18 @@ impl Desk {
             Ev::Hot(TALK) => self.talk()?,
             Ev::Hot(HUSH) => self.hush()?,
             Ev::Hot(keys::TUNED) => self.tuned(),
-            Ev::Near(on) => self.near(on)?,
+            Ev::Near(on) => self.near(on, look::Tab::Files)?,
+            Ev::NearLink => self.near(true, look::Tab::Loads)?,
+            // A link, or a torrent file, goes into the link field. It starts only when you say so.
+            Ev::Laid(f) if f.len() == 1 && Download::typed(&f[0]).is_some() => {
+                self.near(true, look::Tab::Loads)?;
+                self.with_bar(|b, _, _, _| {
+                    b.put_link(&f[0]);
+                    b.hangs(false)
+                });
+                self.look_drawer();
+                self.panel_dirty = true
+            }
             Ev::Laid(f) => {
                 let left = self.drawer.add(f);
                 self.with_bar(|b, _, _, _| b.hangs(false));
@@ -512,7 +555,25 @@ impl Desk {
                     apps::open(&d)
                 }
             }
-            Press::Stop => *self.more.load.borrow_mut() = None,
+            Press::Stop => self.load_stop()?,
+            Press::Pause => self.load_pause()?,
+            Press::Link => {}
+            Press::LinkGo => {
+                let t = self.with_bar(|b, _, _, _| b.link.s.clone()).unwrap_or_default();
+                if t.trim().is_empty() {
+                    return Ok(true);
+                }
+                match Download::typed(&t) {
+                    Some(what) => {
+                        self.close();
+                        self.give_back_mine();
+                        self.load(what)?
+                    }
+                    None => {
+                        self.with_bar(|b, _, _, _| b.link_line = "That is not a link to download.");
+                    }
+                }
+            }
             Press::Hush(0) => self.mute_out(),
             Press::Hush(i) => {
                 if let Some(v) = self.sys.voices.get_mut(i - 1) {
@@ -577,14 +638,14 @@ impl Desk {
         }
     }
     /// Files hang over the notch: it opens with the shelf.
-    fn near(&mut self, on: bool) -> Result<()> {
+    fn near(&mut self, on: bool, tab: look::Tab) -> Result<()> {
         if on && !self.has_bar() && !self.notch.speaks() {
             self.drop_at = None;
             self.show_bar(true)?
         }
         self.with_bar(|b, c, _, _| {
             if on {
-                b.turn(look::Tab::Files, c)
+                b.turn(tab, c)
             }
             b.hangs(on)
         });

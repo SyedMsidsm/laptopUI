@@ -263,7 +263,7 @@ fn day(j: &JsonObject, i: u32) -> Option<Day> {
 }
 
 /// Closes what WinHTTP gave.
-struct Open(*mut c_void);
+pub(crate) struct Open(pub(crate) *mut c_void);
 impl Drop for Open {
     fn drop(&mut self) {
         if !self.0.is_null() {

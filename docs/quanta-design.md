@@ -53,7 +53,7 @@ It is one file, `quanta.exe`, written in Rust. It runs in four roles:
 | Teleprompter | Moves at your own learned speed while you talk, stops when you stop, and the mouse wheel puts it right. Hidden from people when you share your screen |
 | Task manager | Asks Windows for the numbers directly. One line of history every 5 minutes, about 2 to 3 MB for 30 days. End task asks the app to close first |
 | Converter | Rust libraries for PDF, pictures, text and EPUB. Office files to PDF use your installed Office. Without Office, those choices do not show. Video and sound use the parts that Windows already has, and the graphics chip |
-| Downloads | yt-dlp and FFmpeg, which have to be on the laptop already. They run only during a download, with their own settings switched off. Photos of Instagram are fetched by Quanta itself |
+| Downloads | Any file: Quanta's own helper program with Windows' WinHTTP, up to 8 parts. YouTube and Instagram: yt-dlp and FFmpeg, which have to be on the laptop already, with their own settings switched off. Photos of Instagram are fetched by Quanta itself. Torrents: Prism's helper program, if Prism is installed |
 | Pointer | Given to Windows for this session only, so it costs almost nothing while running and Windows' own settings never change |
 | Weather | Open-Meteo: free for non-commercial use, no account, and it must be named in the app. One question gives the weather now, five days, sunrise and sunset |
 | Live cards | Public feeds, no key: NASA's Image of the Day, close asteroids from JPL, GitHub Trending of this week, three feeds of The Hindu. Each service has its own thread |
@@ -461,6 +461,17 @@ The code is on GitHub: https://github.com/SyedMsidsm/laptopUI. The `design/` fol
 
 Limits: one download at a time. No private posts, stories, playlists or links that start with `instagram.com/share/`. The owner's rights still count: download your own videos, free ones, or ones you may save.
 
+**Any file, built on 31 December 2026.** Any `http` or `https` link to a file.
+
+1. **Start it:** Win+V on a copied link, a link pasted into Start, or the link field of the Downloads tab. A link copied in the last 10 minutes already stands there, and Enter starts it. Nothing is asked from the internet before Enter or Download.
+2. **The card** shows name, size, server and folder first. "Change" opens Windows' folder picker.
+3. **Parts:** 8 at most, 4 MB each at least, when the server gives parts and says which version the file is (ETag or Last-Modified). Else one. A server that allows only a few connections gets the next part as soon as one is done.
+4. **It goes on:** what is on the disk is written down once a second, and only that counts. After a lost connection, a pause or a restart it looks at the server again. Same size and version: it goes on. Else it starts again, so two files are never mixed.
+5. **Safe:** the unfinished file is `name.quanta-part` beside the target and is renamed at the end, never over another file. Only http and https, never from https down to http. No cookies of yours, no login, no certificate. The file is marked as from the internet. A web page or a login page is refused with words.
+6. **Torrents** (`magnet:` links, `.torrent` links and files) go to `prism-native-host.exe add ... --json`, then `get` every 2 seconds. Tried with a stand-in program only.
+
+A download from kernel.org on 31 December 2026: 103 MB in 8 parts, paused once, 21.7 s, the same checksum as kernel.org's. One plain connection took 23.8 s, so the line was the limit. With it Quanta used 57 MB, and 0.02 s of processor time in 20 s of rest.
+
 ## 6. The last two panels
 
 They were missing when this doc was first written. Both are now on the design page:
@@ -509,7 +520,7 @@ Limits: GitHub has no list of skills. Quanta finds the skill from the words a re
 
 A small pill hangs at the top middle. It is there when no window covers its place, or while focus time or a film runs. It never shows over a full-screen game or film.
 
-1. **Pill:** the logo, and the time that is left of your focus time or how long you film. It is drawn once a second while something runs, and not at all otherwise.
+1. **Pill:** the logo, and the time that is left of your focus time or how long you film. While something downloads: a green arrow, the speed of Quanta and your browser together, and a thin line of how far Quanta's own is. "Downloaded" stays 4 seconds. It is drawn once a second while something runs, and not at all otherwise.
 2. **Tools:** point at the pill for 120 ms, or press Win+V. The tabs are Clipboard, Files, Downloads, Volume, Timer and Record. The body grows from the pill in 240 ms and goes back in 170 ms. It closes 350 ms after the mouse left it.
 3. **Voice assistant:** it is called Quanta, or what you choose. Hold Win+Q and talk, or tap it (under 300 ms) and type. Said in plain words, it opens apps and folders, moves the front window, changes desktops, volume, brightness and switches, plays and pauses, searches, converts, starts focus time, sets reminders, takes a screenshot and opens Quanta's own tools.
 4. **It asks first** before it deletes files, ends an app, or locks, sleeps, restarts or shuts down. What you confirm is exactly what it found when it asked. Deleting means the Recycle Bin.
@@ -522,7 +533,7 @@ Limits: English only. No sound wave while recording, because the recording helpe
 ### The new tabs
 
 1. **Files:** drag up to 10 files onto the notch, and drag them out again later. Quanta only remembers where they are. Nothing is moved or copied, and dragging out makes a copy.
-2. **Downloads:** what came into your Downloads folder in the last 24 hours, and Quanta's own downloads. A browser's unfinished file shows how big it is so far, because browsers do not tell how big it will be. "Clear list" deletes no file.
+2. **Downloads:** a field for a link with a Download button, what came into your Downloads folder in the last 24 hours, and Quanta's own downloads with pause and stop. A browser's unfinished file shows how big it is so far, because browsers do not tell how big it will be. Its speed is how fast that file grows. "Clear list" deletes no file.
 3. **Volume:** the laptop and each app with a sound, with a mute button.
 4. **Reminders**, in the Timer tab: "Call home at 17:30", "in 10 minutes", "tomorrow at 9". They are kept locked for your account. When the time comes the notch opens, with a tone unless do not disturb is on. It never takes the keyboard, waits until a film or a game is over, and stays until you press Done. What was due while the laptop was off shows at the next start.
 

@@ -2,7 +2,7 @@
 use crate::{
     apps::Apps,
     bits::*,
-    fetch::Link,
+    get::What,
     find::{self, APP, CAPS, FILE, HEADS, Hit, Query, REST as SYS, SET, TEXT},
     gfx::*,
     pins::{self, To},
@@ -197,14 +197,14 @@ pub struct Start {
     recent: Vec<(String, String)>,
     asked: Option<Receiver<Vec<(String, String)>>>,
     sum: Option<String>,
-    link: Option<Link>,
+    link: Option<What>,
     /// Your name in Windows and your picture there, read when they are first drawn.
     me: Option<(String, Option<ID2D1Bitmap>)>,
     /// The new list of pinned apps, for desk.rs to keep.
     pub pins: Option<Vec<String>>,
 }
 enum Row {
-    Load(Link),
+    Load(What),
     Sum(String),
     Web,
     Head(u8, String),
@@ -275,7 +275,7 @@ impl Start {
         self.group = None;
         self.hold = None;
         self.sum = crate::sum::sum(&self.text.s);
-        self.link = Link::find(&self.text.s);
+        self.link = What::find(&self.text.s);
         let q = Query::new(&self.text.s);
         let mut v: Vec<Hit> = apps
             .iter()
@@ -1468,8 +1468,11 @@ impl Start {
                 Row::Load(l) => {
                     let spot = Rect::new(12.0, y, v.w - 24.0, 76.0);
                     y += 76.0;
-                    let say = format!("Download from {}", l.site());
-                    let (r, seen, lit) = self.put(p, go("load", &l.url()), spot, &say);
+                    let say = match l {
+                        What::Torrent(_) => "Download this torrent".into(),
+                        _ => format!("Download from {}", l.site()),
+                    };
+                    let (r, seen, lit) = self.put(p, go("load", &l.address()), spot, &say);
                     if !seen {
                         continue;
                     }

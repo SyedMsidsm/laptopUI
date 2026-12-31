@@ -1,7 +1,7 @@
 //! The desktop, fourth part: files on their way, and drives that come and go.
 use super::*;
 use crate::{
-    fetch::Link,
+    get::What,
     files::{self, Job, Plan, Why},
     load::{self, Card, Load},
     notify::New,
@@ -152,14 +152,22 @@ impl Desk {
         self.with_folders(|f, _, _| f.look_into(root.into()));
         Ok(())
     }
-    /// A link from Start or the clipboard. While one is on its way, that one shows up.
-    pub fn load(&mut self, link: Link) -> Result<()> {
+    /// A link from Start, the clipboard or the notch. While one is on its way, that one shows up and says so.
+    pub fn load(&mut self, what: What) -> Result<()> {
         let busy = self.more.load.borrow().as_ref().is_some_and(Load::busy);
-        if !busy {
+        if busy {
+            if let Some(l) = self.more.load.borrow_mut().as_mut() {
+                l.second = true
+            }
+        } else {
             // The old one is dropped, and stops.
-            *self.more.load.borrow_mut() = Some(Load::new(link, self.strip.hwnd.0 as isize))
+            *self.more.load.borrow_mut() = Some(Load::new(what, self.strip.hwnd.0 as isize))
         }
         self.show_load()
+    }
+    /// A file that was on its way when Quanta ended.
+    pub fn load_again(&mut self) {
+        *self.more.load.borrow_mut() = Load::resume(self.strip.hwnd.0 as isize)
     }
     /// You chose Download in the clipboard.
     pub fn bar_load(&mut self) -> Result<()> {
@@ -178,6 +186,18 @@ impl Desk {
     pub fn load_news(&mut self) -> Result<()> {
         if !self.more.load.borrow_mut().as_mut().is_some_and(Load::hear) {
             return Ok(());
+        }
+        let (mut back, mut ticked) = (false, false);
+        if let Some(l) = self.more.load.borrow_mut().as_mut() {
+            back = std::mem::take(&mut l.back);
+            ticked = std::mem::take(&mut l.ticked);
+        }
+        if ticked {
+            self.notch_tick()
+        }
+        // You chose a folder: the card comes back.
+        if back && !self.full {
+            self.show_load()?
         }
         self.load_left()?;
         self.panel_dirty |= self.has_bar();
@@ -205,7 +225,10 @@ impl Desk {
             if let Some(l) = l.as_mut().filter(|_| seen) {
                 l.quiet = l.over()
             } else {
-                *l = l.take().filter(|l| l.small().is_some());
+                *l = l.take().filter(|l| l.small().is_some() || l.picking());
+                if let Some(l) = l.as_mut() {
+                    l.second = false
+                }
                 small = l.as_ref().filter(|l| !l.quiet && !away).and_then(Load::small)
             }
         }
@@ -218,6 +241,17 @@ impl Desk {
             at: 0,
         });
         self.one_card(start::OWN_DOWNLOAD, new)
+    }
+    /// The X in the notch: it ends, and nothing of it stays.
+    pub fn load_stop(&mut self) -> Result<()> {
+        Load::cancel(&self.more.load);
+        self.load_left()
+    }
+    pub fn load_pause(&mut self) -> Result<()> {
+        if let Some(l) = self.more.load.borrow_mut().as_mut() {
+            l.pause()
+        }
+        self.load_left()
     }
     /// The X of the small card. What has not begun ends with it.
     pub fn load_off(&mut self) {
